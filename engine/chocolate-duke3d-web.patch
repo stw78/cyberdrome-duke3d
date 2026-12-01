@@ -1,0 +1,453 @@
+diff --git a/Engine/src/display.c b/Engine/src/display.c
+index 41b5f60..4bc34d1 100644
+--- a/Engine/src/display.c
++++ b/Engine/src/display.c
+@@ -37,6 +37,29 @@
+ #define BUILD_SDLJOYSTICK    "BUILD_SDLJOYSTICK"
+ 
+ #include "SDL.h"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++/* Cyberdrome: browser glue. The page feeds keys and mouse straight into the engine. */
++static double duke_last_yield = 0;
++EM_ASYNC_JS(void, duke_wait_frame, (void), {
++    await new Promise(function (r) {
++        if (typeof requestAnimationFrame === 'function' && !Module.dukeNoRaf) {
++            var done = false;
++            var t = setTimeout(function () { if (!done) { done = true; r(); } }, 50);
++            requestAnimationFrame(function () { if (!done) { done = true; clearTimeout(t); r(); } });
++        } else setTimeout(r, 0);
++    });
++});
++static void duke_maybe_yield(void)
++{
++    double now = emscripten_get_now();
++    if (now - duke_last_yield >= 12.0) {
++        emscripten_sleep(0);
++        duke_last_yield = emscripten_get_now();
++    }
++}
++EM_JS(void, duke_js_frame, (void), { if (Module.dukeFrame) Module.dukeFrame(); });
++#endif
+ #include "build.h"
+ #include "display.h"
+ #include "fixedPoint_math.h"
+@@ -161,7 +184,7 @@ static void output_surface_info(SDL_Surface *_surface)
+         append_sdl_surface_flag(_surface, f, sizeof (f), SDL_DOUBLEBUF);
+         append_sdl_surface_flag(_surface, f, sizeof (f), SDL_FULLSCREEN);
+         append_sdl_surface_flag(_surface, f, sizeof (f), SDL_OPENGL);
+-        append_sdl_surface_flag(_surface, f, sizeof (f), SDL_OPENGLBLIT);
++//        append_sdl_surface_flag(_surface, f, sizeof (f), SDL_OPENGLBLIT);
+         append_sdl_surface_flag(_surface, f, sizeof (f), SDL_RESIZABLE);
+         append_sdl_surface_flag(_surface, f, sizeof (f), SDL_NOFRAME);
+         append_sdl_surface_flag(_surface, f, sizeof (f), SDL_HWACCEL);
+@@ -371,7 +394,11 @@ static int sdl_mouse_motion_filter(SDL_Event const *event)
+     }
+     else
+     {
++#ifdef __EMSCRIPTEN__
++			if (0)
++#else
+ 			if (SDL_WM_GrabInput(SDL_GRAB_QUERY)==SDL_GRAB_ON) 
++#endif
+ 			{
+ 				mouse_relative_x += event->motion.xrel;
+ 	       	    mouse_relative_y += event->motion.yrel;
+@@ -561,10 +588,43 @@ static void handle_events(void)
+ {
+     SDL_Event event;
+ 
++#ifdef __EMSCRIPTEN__
++	/* Input arrives through duke_key()/duke_mouse_*() from the page; drop SDL's own events. */
++	while(SDL_PollEvent(&event))
++        ;
++	duke_maybe_yield();
++#else
+ 	while(SDL_PollEvent(&event))
+         root_sdl_event_filter(&event);
++#endif
+ } /* handle_events */
+ 
++#ifdef __EMSCRIPTEN__
++EMSCRIPTEN_KEEPALIVE void duke_key(int scancode, int down)
++{
++    if (scancode & 0xFF00) {
++        lastkey = 0xE0;
++        keyhandler();
++    }
++    lastkey = (scancode & 0x7F) + (down ? 0 : 128);
++    keyhandler();
++}
++EMSCRIPTEN_KEEPALIVE void duke_mouse_move(int dx, int dy)
++{
++    mouse_relative_x += dx;
++    mouse_relative_y += dy;
++}
++EMSCRIPTEN_KEEPALIVE void duke_mouse_buttons(int mask)
++{
++    /* bit 0 left, 1 right, 2 middle, 3 wheel up, 4 wheel down */
++    mouse_buttons = (short)mask;
++}
++EMSCRIPTEN_KEEPALIVE void duke_mouse_wheel(int up)
++{
++    mouse_buttons |= up ? 8 : 16;
++}
++#endif
++
+ 
+ /* bleh...public version... */
+ void _handle_events(void)
+@@ -576,6 +636,9 @@ void _handle_events(void)
+ static SDL_Joystick *joystick = NULL;
+ void _joystick_init(void)
+ {
++#ifdef __EMSCRIPTEN__
++    return;   /* no joystick support in the browser build */
++#endif
+     const char  *envr = getenv(BUILD_SDLJOYSTICK);
+     int favored = 0;
+     int numsticks;
+@@ -766,6 +829,9 @@ void _platform_init(int argc, char  **argv, const char  *title, const char  *ico
+ #endif
+   	
+ 
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ SDL.defaults.copyOnLock = false; SDL.defaults.discardOnLock = true; SDL.defaults.opaqueFrontBuffer = true; });
++#endif
+     if (SDL_Init(SDL_INIT_VIDEO) == -1){
+         Error(EXIT_FAILURE, "BUILDSDL: SDL_Init() failed!\nBUILDSDL: SDL_GetError() says \"%s\".\n", SDL_GetError());
+     } 
+@@ -1466,7 +1532,15 @@ void _nextpage(void)
+     _handle_events();
+ 
+     
++#ifdef __EMSCRIPTEN__
++    SDL_LockSurface(surface);
++    SDL_UnlockSurface(surface);   /* pushes the 8-bit frame through the palette to the canvas */
++    duke_js_frame();
++    duke_wait_frame();
++    duke_last_yield = emscripten_get_now();
++#else
+     SDL_UpdateRect(surface, 0, 0, 0, 0);
++#endif
+     
+     //sprintf(bmpName,"%d.bmp",counter++);
+     //SDL_SaveBMP(surface,bmpName);
+@@ -1757,7 +1831,11 @@ void _idle(void)
+ {
+     if (surface != NULL)
+         _handle_events();
++#ifdef __EMSCRIPTEN__
++    emscripten_sleep(1);   /* SDL_Delay is not known to Asyncify as a sleeping import */
++#else
+     SDL_Delay(1);
++#endif
+ } /* _idle */
+ 
+ void *_getVideoBase(void)
+@@ -1857,6 +1935,9 @@ void sampletimer(void)
+ 	
+ 	if (!timerfreq) return;
+ 
++#ifdef __EMSCRIPTEN__
++	duke_maybe_yield();
++#endif
+ 	TIMER_GetPlatformTicks(&i);
+     
+     
+diff --git a/Engine/src/filesystem.c b/Engine/src/filesystem.c
+index 4365d99..792b457 100644
+--- a/Engine/src/filesystem.c
++++ b/Engine/src/filesystem.c
+@@ -405,7 +405,7 @@ int32_t klseek(int32_t handle, int32_t offset, int whence){
+ 	
+ }
+ 
+-#if defined(__APPLE__) || defined(__linux__)
++#if defined(__APPLE__) || defined(__linux__) || defined(__EMSCRIPTEN__)
+ int32_t filelength(int32_t fd){
+     struct stat stats;
+     fstat(fd, &stats);
+diff --git a/Engine/src/filesystem.h b/Engine/src/filesystem.h
+index 59e0e9e..adae21f 100644
+--- a/Engine/src/filesystem.h
++++ b/Engine/src/filesystem.h
+@@ -42,7 +42,7 @@ void     setGameDir(char* gameDir);
+ 
+ int32_t  TCkopen4load(const char  *filename, int32_t readfromGRP);
+ 
+-#if defined(__APPLE__) || defined(__linux__)
++#if defined(__APPLE__) || defined(__linux__) || defined(__EMSCRIPTEN__)
+ int32_t  filelength(int32_t fd);
+ #endif
+ 
+diff --git a/Game/src/audiolib/dsl.c b/Game/src/audiolib/dsl.c
+index ec4e5b7..9139b91 100644
+--- a/Game/src/audiolib/dsl.c
++++ b/Game/src/audiolib/dsl.c
+@@ -5,7 +5,11 @@
+ #include "util.h"
+ 
+ #include "SDL.h"
++#ifndef __EMSCRIPTEN__
+ #include "SDL_mixer.h"
++#else
++#include <emscripten.h>
++#endif
+ 
+ extern volatile int MV_MixPage;
+ 
+@@ -20,7 +24,9 @@ static int _NumDivisions;
+ static int _SampleRate;
+ static int _remainder;
+ 
++#ifndef __EMSCRIPTEN__
+ static Mix_Chunk *blank;
++#endif
+ static unsigned char *blank_buf;
+ 
+ /*
+@@ -123,11 +129,50 @@ static void mixer_callback(int chan, void *stream, int len, void *udata)
+ 		len -= copysize;
+ 		
+ 		stptr += copysize;
++
++		/* keep what did not fit for the next call (the original dropped it) */
++		_remainder = _BufferSize - copysize;
+ 	}
+-	
+-	_remainder = len;
+ }
+ 
++#ifdef __EMSCRIPTEN__
++/* Cyberdrome: the page pulls mixed sound with duke_audio_fill() from a Web Audio node. */
++static int web_bytes_per_frame = 4;
++EMSCRIPTEN_KEEPALIVE int duke_audio_fill(Uint8 *stream, int frames)
++{
++	if (!mixer_initialized) { memset(stream, 0, frames * web_bytes_per_frame); return 0; }
++	mixer_callback(0, stream, frames * web_bytes_per_frame, NULL);
++	return web_bytes_per_frame;
++}
++EM_JS(void, duke_js_audio_open, (int rate, int bits, int channels), { if (Module.dukeAudioOpen) Module.dukeAudioOpen(rate, bits, channels); });
++EM_JS(void, duke_js_audio_close, (void), { if (Module.dukeAudioClose) Module.dukeAudioClose(); });
++
++int   DSL_BeginBufferedPlayback( char *BufferStart,
++      int BufferSize, int NumDivisions, unsigned SampleRate,
++      int MixMode, void ( *CallBackFunc )( void ) )
++{
++	if (mixer_initialized) {
++		DSL_SetErrorCode(DSL_MixerActive);
++		return DSL_Error;
++	}
++	_CallBackFunc = CallBackFunc;
++	_BufferStart = BufferStart;
++	_BufferSize = (BufferSize / NumDivisions);
++	_NumDivisions = NumDivisions;
++	_SampleRate = SampleRate;
++	_remainder = 0;
++	web_bytes_per_frame = ((MixMode & SIXTEEN_BIT) ? 2 : 1) * ((MixMode & STEREO) ? 2 : 1);
++	mixer_initialized = 1;
++	duke_js_audio_open(SampleRate, (MixMode & SIXTEEN_BIT) ? 16 : 8, (MixMode & STEREO) ? 2 : 1);
++	return DSL_Ok;
++}
++
++void DSL_StopPlayback( void )
++{
++	if (mixer_initialized) duke_js_audio_close();
++	mixer_initialized = 0;
++}
++#else
+ int   DSL_BeginBufferedPlayback( char *BufferStart,
+       int BufferSize, int NumDivisions, unsigned SampleRate,
+       int MixMode, void ( *CallBackFunc )( void ) )
+@@ -216,6 +261,8 @@ void DSL_StopPlayback( void )
+ 	mixer_initialized = 0;
+ }
+ 
++#endif
++
+ unsigned DSL_GetPlaybackRate( void )
+ {
+ 	return _SampleRate;
+diff --git a/Game/src/game.c b/Game/src/game.c
+index d80d954..7b302be 100644
+--- a/Game/src/game.c
++++ b/Game/src/game.c
+@@ -8079,8 +8079,8 @@ void findGRPToUse(char * groupfilefullpath){
+     while ((dirEntry = readdir(dir)) != NULL)
+     {
+         
+-#ifdef __linux__
+-        if (dukeGRP_Match(dirEntry->d_name, _D_EXACT_NAMLEN(dirEntry)))
++#if defined(__linux__) || defined(__EMSCRIPTEN__)
++        if (dukeGRP_Match(dirEntry->d_name, strlen(dirEntry->d_name)))
+ #else
+         if (dukeGRP_Match(dirEntry->d_name,dirEntry->d_namlen))
+ #endif
+@@ -8116,6 +8116,9 @@ int main(int argc,char  **argv)
+ {
+     int32_t i, j;
+ 	int32_t filehandle;
++#ifdef __EMSCRIPTEN__
++    setvbuf(stdout, NULL, _IONBF, 0);
++#endif
+ 
+ 	
+ 	uint8_t  kbdKey;
+diff --git a/Game/src/global.c b/Game/src/global.c
+index ddbdb1a..40fd7b0 100644
+--- a/Game/src/global.c
++++ b/Game/src/global.c
+@@ -781,9 +781,9 @@ void SwapIntelShortArray(short *s, int num)
+  */
+  
+ #if PLATFORM_UNIX
+-uint8_t  *strlwr(uint8_t  *s)
++char *strlwr(char *s)
+ {
+-	uint8_t  *p = s;
++	char *p = s;
+ 	
+ 	while (*p) {
+ 		*p = tolower(*p);
+@@ -793,9 +793,9 @@ uint8_t  *strlwr(uint8_t  *s)
+ 	return s;
+ }
+ 
+-uint8_t  *strupr(uint8_t  *s)
++char *strupr(char *s)
+ {
+-	uint8_t  *p = s;
++	char *p = s;
+ 	
+ 	while (*p) {
+ 		*p = toupper(*p);
+diff --git a/Game/src/global.h b/Game/src/global.h
+index 62b69f0..8d9c6a6 100644
+--- a/Game/src/global.h
++++ b/Game/src/global.h
+@@ -42,6 +42,9 @@ void Shutdown(void);
+ #endif
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++#include <endian.h>
++#endif
+ #ifndef BYTE_ORDER
+ #error Please define your platform.
+ #endif
+diff --git a/Game/src/menues.c b/Game/src/menues.c
+index 6db8b7d..dfb8e59 100644
+--- a/Game/src/menues.c
++++ b/Game/src/menues.c
+@@ -2377,7 +2377,6 @@ else
+                     case 2: globalskillsound = DUKE_GETWEAPON2;break;
+                     case 3: globalskillsound = JIBBED_ACTOR5;break;
+                 }
+-
+                 sound(globalskillsound);
+ 
+                 ud.m_player_skill = x+1;
+@@ -2399,7 +2398,6 @@ else
+                 //    clearview(0L);
+                 //    nextpage();
+                 //}
+-				
+                 newgame(ud.m_volume_number,ud.m_level_number,ud.m_player_skill);
+                 enterlevel(MODE_GAME);
+             }
+diff --git a/Game/src/midi/sdl_midi.c b/Game/src/midi/sdl_midi.c
+index 70ba80e..696d573 100644
+--- a/Game/src/midi/sdl_midi.c
++++ b/Game/src/midi/sdl_midi.c
+@@ -9,7 +9,11 @@
+ #include <stdio.h>
+ #include "../audiolib/music.h"
+ #include "SDL.h"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#else
+ #include "SDL_mixer.h"
++#endif
+ #include "build.h"
+ 
+ /*
+@@ -18,8 +22,52 @@
+  from it and store it in RAM.
+ */
+ #define KILOBYTE (1024*1024)
+-uint8_t musicDataBuffer[100 * KILOBYTE];
+-
++uint8_t musicDataBuffer[1 * KILOBYTE];
++
++#ifdef __EMSCRIPTEN__
++/* Cyberdrome: MIDI goes to the page, which plays it with a General MIDI synth. */
++static int web_playing = 0;
++static int web_volume = 255;
++EM_JS(void, duke_js_mus_play, (const uint8_t *ptr, int len, int loop), { if (Module.dukeMusPlay) Module.dukeMusPlay(HEAPU8.slice(ptr, ptr + len), !!loop); });
++EM_JS(void, duke_js_mus_stop, (void), { if (Module.dukeMusStop) Module.dukeMusStop(); });
++EM_JS(void, duke_js_mus_pause, (int p), { if (Module.dukeMusPause) Module.dukeMusPause(!!p); });
++EM_JS(void, duke_js_mus_volume, (int v), { if (Module.dukeMusVolume) Module.dukeMusVolume(v); });
++
++char  *MUSIC_ErrorString(int ErrorNumber) { return ""; }
++int MUSIC_Init(int SoundCard, int Address) { return MUSIC_Ok; }
++int MUSIC_Shutdown(void) { MUSIC_StopSong(); return MUSIC_Ok; }
++void MUSIC_SetMaxFMMidiChannel(int channel) {}
++void MUSIC_SetVolume(int volume) { web_volume = volume; duke_js_mus_volume(volume); }
++void MUSIC_SetMidiChannelVolume(int channel, int volume) {}
++void MUSIC_ResetMidiChannelVolumes(void) {}
++int MUSIC_GetVolume(void) { return web_volume; }
++void MUSIC_SetLoopFlag(int loopflag) {}
++int MUSIC_SongPlaying(void) { return web_playing; }
++void MUSIC_Continue(void) { duke_js_mus_pause(0); }
++void MUSIC_Pause(void) { duke_js_mus_pause(1); }
++int MUSIC_StopSong(void) { web_playing = 0; duke_js_mus_stop(); return MUSIC_Ok; }
++int MUSIC_PlaySong(char  *songFilename, int loopflag)
++{
++    int32_t fd = kopen4load(songFilename, 0);
++    int fileSize;
++    if (fd == -1) {
++        printf("The music '%s' cannot be found in the GRP or the filesystem.\n", songFilename);
++        return 0;
++    }
++    fileSize = kfilelength(fd);
++    if (fileSize >= sizeof(musicDataBuffer)) {
++        kclose(fd);
++        return 0;
++    }
++    kread(fd, musicDataBuffer, fileSize);
++    kclose(fd);
++    duke_js_mus_play(musicDataBuffer, fileSize, loopflag != MUSIC_PlayOnce);
++    web_playing = 1;
++    return 1;
++}
++void MUSIC_SetContext(int context) {}
++int MUSIC_GetContext(void) { return 0; }
++#else
+ char  *MUSIC_ErrorString(int ErrorNumber)
+ {
+ 	return "";
+@@ -138,6 +186,8 @@ int MUSIC_GetContext(void)
+ {
+ 	return 0;
+ }
++#endif
++
+ 
+ void MUSIC_SetSongTick(uint32_t PositionInTicks)
+ {
+diff --git a/Game/src/premap.c b/Game/src/premap.c
+index c28f39e..ce95b6b 100644
+--- a/Game/src/premap.c
++++ b/Game/src/premap.c
+@@ -993,9 +993,8 @@ void newgame(uint8_t  vn,uint8_t  ln,uint8_t  sk)
+     short i;
+ 
+     if(globalskillsound >= 0)
+-        while(Sound[globalskillsound].lock>=200);
++        { int32_t waitstart = getticks(); while(Sound[globalskillsound].lock>=200 && (int32_t)(getticks() - waitstart) < 2500) _idle(); }
+     globalskillsound = -1;
+-
+     waitforeverybody();
+     ready2send = 0;
+ 

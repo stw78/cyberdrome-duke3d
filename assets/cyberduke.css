@@ -1,0 +1,31 @@
+/* Cyberdrome Duke Nukem 3D */
+.cyberduke-wrap{margin:0 auto 1.5em;width:100%;box-sizing:border-box}
+.cyberduke{background:#000;border:2px solid #333;box-sizing:border-box;font:13px/1.35 "Courier New",Courier,monospace;color:#ddd;user-select:none}
+.cyberduke-screen{position:relative;width:100%;aspect-ratio:4/3;background:#000;overflow:hidden}
+.cyberduke-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated;object-fit:contain;outline:none;cursor:crosshair}
+.cyberduke-screen:fullscreen{width:100vw;height:100vh;aspect-ratio:auto}
+.cyberduke-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px;text-align:center;
+  background:radial-gradient(ellipse at center,#3a0a00 0%,#120300 60%,#000 100%);z-index:2}
+.cyberduke-title{font:700 clamp(22px,6vw,48px)/1 Impact,"Arial Black",sans-serif;letter-spacing:.06em;color:#ffcc00;
+  text-shadow:0 0 2px #000,3px 3px 0 #a00000,0 0 18px rgba(255,90,0,.6)}
+.cyberduke-message{max-width:36em;color:#ffb070;font-size:13px}
+.cyberduke-message a{color:#ffd400}
+.cyberduke-start{font:700 16px/1 "Courier New",monospace;padding:10px 22px;background:#c00000;color:#ffd400;border:2px outset #ff5a3a;cursor:pointer;text-transform:uppercase;letter-spacing:.08em}
+.cyberduke-start:hover{background:#e01010}
+.cyberduke-start:focus-visible{outline:2px solid #ffd400;outline-offset:2px}
+.cyberduke-select{font:14px "Courier New",monospace;padding:4px 6px;background:#111;color:#ffd400;border:1px solid #a00000;max-width:100%}
+.cyberduke-bar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 6px;background:#1a1a1a;border-top:1px solid #333;flex-wrap:wrap}
+.cyberduke-status{color:#ffcc66;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.cyberduke-btns{display:flex;gap:6px;flex-wrap:wrap}
+.cyberduke-btn{font:12px "Courier New",monospace;padding:3px 8px;background:#c0c0c0;color:#000;border:2px outset #fff;cursor:pointer}
+.cyberduke-btn:active{border-style:inset}
+.cyberduke-toast{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:rgba(0,0,0,.8);color:#ffd400;padding:6px 12px;border:1px solid #a00000;opacity:0;transition:opacity .3s;pointer-events:none;z-index:3;white-space:nowrap}
+.cyberduke-toast.on{opacity:1}
+.cyberduke-help{margin-top:6px;font-size:13px}
+.cyberduke-help summary{cursor:pointer}
+
+/* Inside a Cyberdrome OS window: fill it. */
+.cdos-app-frame .cyberduke-wrap{max-width:none!important;height:100vh;margin:0;display:flex;flex-direction:column}
+.cdos-app-frame .cyberduke{flex:1;display:flex;flex-direction:column;border:0;min-height:0}
+.cdos-app-frame .cyberduke-screen{flex:1;aspect-ratio:auto;min-height:0}
+.cdos-app-frame .cyberduke-help{display:none}
