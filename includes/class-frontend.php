@@ -94,9 +94,10 @@ class CyberDuke_Frontend {
 			. '<div class="cyberduke-screen"><div class="cyberduke-overlay"><div class="cyberduke-title">' . esc_html( $opts['title'] ) . '</div><div class="cyberduke-message">Laddar…</div></div></div>'
 			. '</div>'
 			. '<details class="cyberduke-help"><summary>Kontroller</summary>'
-			. '<p>Klicka i bilden för att styra med musen (Esc släpper musen). Piltangenter eller musen: gå och sväng. '
-			. 'Ctrl eller vänster musknapp: skjut. Mellanslag: öppna/använd. A: hoppa, Z: ducka. 1–0: vapen. '
-			. 'F2: spara, F3: ladda, Esc: meny. Tangenterna kan ändras under Options i spelets meny.</p></details>'
+			. '<p>Klicka i bilden för att styra med musen (Esc släpper musen). W/A/S/D: gå och sidsteg, musen: sikta och titta upp/ner. '
+			. 'Vänster musknapp eller Ctrl: skjut. Höger musknapp eller Q: spark. E: öppna/använd. Mellanslag: hoppa, C: ducka. '
+			. 'Mushjul eller 1–0: byt vapen. Piltangenterna fungerar också. F2: spara, F3: ladda, Esc: meny. '
+			. 'Tangenterna kan ändras under Options i spelets meny.</p></details>'
 			. '</div>';
 	}
 }
