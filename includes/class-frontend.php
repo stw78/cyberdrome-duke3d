@@ -59,11 +59,11 @@ class CyberDuke_Frontend {
 			);
 		}
 		$hrp = null;
-		if ( CyberDuke_Storage::hrp_available() ) {
+		if ( CyberDuke_Storage::hrp_available() ) { // manifest.json + bundles/bundles.json
 			$hrp = array(
 				'base'     => CyberDuke_Storage::hrp_url(),
 				'manifest' => CyberDuke_Storage::hrp_url() . 'manifest.json?ver=' . filemtime( CyberDuke_Storage::hrp_dir() . '/manifest.json' ),
-				'prefetch' => CyberDuke_Storage::hrp_url() . 'prefetch.json?ver=' . ( file_exists( CyberDuke_Storage::hrp_dir() . '/prefetch.json' ) ? filemtime( CyberDuke_Storage::hrp_dir() . '/prefetch.json' ) : 0 ),
+				'bundles'  => CyberDuke_Storage::hrp_url() . 'bundles/bundles.json?ver=' . ( file_exists( CyberDuke_Storage::hrp_dir() . '/bundles/bundles.json' ) ? filemtime( CyberDuke_Storage::hrp_dir() . '/bundles/bundles.json' ) : 0 ),
 			);
 		}
 		return array(

@@ -336,31 +336,38 @@
   }
 
   // Downloads the HD pack's list and the files the engine reads at start (definitions, models, palettes).
+  // HD files travel in bundles (bundles/*.bin: uint32 header length, JSON [[path, length], ...], data),
+  // so a level needs about a dozen requests. Thousands of small requests make web hosts block the visitor.
+  function unbundle(bytes) {
+    var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var hl = dv.getUint32(0, true);
+    var hdr = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + hl)));
+    var off = 4 + hl, out = [];
+    hdr.forEach(function (e) { out.push([e[0], bytes.subarray(off, off + e[1])]); off += e[1]; });
+    return out;
+  }
+
+  // Downloads the pack's list and the start bundles (definitions and 3D models), two at a time.
   Player.prototype.loadHrp = function (progress, upd) {
     var base = CFG.hrp.base;
-    // prefetch.json (optional): for each shareware map, the HD files its loading screen reads, in order.
-    var preP = fetch(CFG.hrp.prefetch, { credentials: 'omit' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
-    return Promise.all([fetch(CFG.hrp.manifest, { credentials: 'omit' }).then(function (r) {
-      if (!r.ok) throw new Error('HD manifest HTTP ' + r.status);
-      return r.json();
-    }), preP]).then(function (both) {
-      var man = both[0], pre = both[1];
+    function json(u) { return fetch(u, { credentials: 'omit' }).then(function (r) { if (!r.ok) throw new Error('HD ' + r.status); return r.json(); }); }
+    return Promise.all([json(CFG.hrp.manifest), json(CFG.hrp.bundles)]).then(function (both) {
+      var man = both[0], idx = both[1];
       // The high-colour palettes (highpal/) need 3D textures that WebGL's shader dialect here lacks: leave them out.
       Object.keys(man).forEach(function (p) { if (/^highpal\//i.test(p)) delete man[p]; });
-      var eager = Object.keys(man).filter(function (p) { return /\.(def|md3)$/i.test(p); });
-      var slot = 'hrp';
-      progress[slot] = { got: 0, total: eager.reduce(function (a, p) { return a + man[p]; }, 0) };
-      var got = {}, i = 0, out = {};
-      // At most 8 downloads at a time.
+      var list = idx.start.slice(), out = {}, got = {};
+      progress.hrp = { got: 0, total: 0 };
       function next() {
-        if (i >= eager.length) return Promise.resolve();
-        var p = eager[i++];
-        return fetchBytes(base + p, function (g) { got[p] = g; progress[slot].got = Object.keys(got).reduce(function (a, k) { return a + got[k]; }, 0); upd(); }, false)
-          .then(function (b) { out[p] = b; return next(); });
+        var b = list.shift();
+        if (!b) return Promise.resolve();
+        return fetchBytes(base + 'bundles/' + b, function (g, tot) {
+          got[b] = [g, tot || g];
+          progress.hrp.got = 0; progress.hrp.total = 0;
+          Object.keys(got).forEach(function (k) { progress.hrp.got += got[k][0]; progress.hrp.total += got[k][1]; });
+          upd();
+        }, false).then(function (bytes) { unbundle(bytes).forEach(function (e) { out[e[0]] = e[1]; }); return next(); });
       }
-      var workers = [];
-      for (var w = 0; w < 8; w++) workers.push(next());
-      return Promise.all(workers).then(function () { return { man: man, eager: out, base: base, pre: pre }; });
+      return Promise.all([next(), next()]).then(function () { return { man: man, eager: out, base: base, idx: idx }; });
     });
   };
 
@@ -378,27 +385,42 @@
       var k = String(fn).replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/duke\//, '');
       return lazy[k.toLowerCase()];
     }
-    var pending = {};
-    function getHd(k) {
-      if (done[k]) return Promise.resolve();
-      if (!pending[k]) {
-        pending[k] = fetchBytes(hrp.base + k, null, false).then(function (b) {
-          self.mod.FS.writeFile('/duke/' + k, b); done[k] = true;
-        }).catch(function (e) { done[k] = true; if (window.console) console.warn('[cyberduke] HD file', k, e); });
+    var pending = {}, bundleP = {}, single = Promise.resolve();
+    function store(k, b) { if (!done[k] && hrp.man[k] !== undefined) { self.mod.FS.writeFile('/duke/' + k, b); done[k] = true; } }
+    // One bundle at a time per caller; each file is usable as soon as its bundle has arrived.
+    function getBundle(name) {
+      if (!bundleP[name]) {
+        bundleP[name] = fetchBytes(hrp.base + 'bundles/' + name, null, false).then(function (bytes) {
+          unbundle(bytes).forEach(function (e) { store(e[0], e[1]); });
+        }).catch(function (e) { if (window.console) console.warn('[cyberduke] HD bundle', name, e); });
       }
-      return pending[k];
+      return bundleP[name];
     }
-    // When a map is opened, download the HD files its loading screen will ask for, 12 at a time,
-    // so the engine mostly finds them ready instead of waiting for each one in turn.
-    var started = {};
+    var loading = null;
+    // When a map is opened, fetch the shared bundles and that map's own, two downloads at a time.
     function prefetchMap(fn) {
       var m = String(fn).replace(/^.*[\/\\]/, '').toLowerCase();
-      if (!hrp || !hrp.pre || !hrp.pre.maps[m] || started[m]) return;
-      started[m] = true;
-      var list = hrp.pre.maps[m].map(function (i) { return hrp.pre.paths[i]; }).filter(function (k) { return hrp.man[k] !== undefined; });
-      var i = 0;
-      function next() { if (i >= list.length || self.over) return null; return getHd(list[i++]).then(next); }
-      for (var w = 0; w < 12; w++) next();
+      if (!hrp || !hrp.idx || !hrp.idx.maps[m]) return;
+      var list = hrp.idx.common.concat(hrp.idx.maps[m]).filter(function (b) { return !bundleP[b]; });
+      function next() { var b = list.shift(); return b && !self.over ? getBundle(b).then(next) : Promise.resolve(); }
+      loading = Promise.all([next(), next()]);
+    }
+    function getHd(k) {
+      if (done[k]) return Promise.resolve();
+      if (pending[k]) return pending[k];
+      // While a level's bundles are on their way, wait for them before asking for single files.
+      var wait = loading || Promise.resolve();
+      pending[k] = wait.then(function () {
+        if (done[k]) return null;
+        // Files outside the bundles: one request at a time, never a burst.
+        single = single.then(function () {
+          if (done[k]) return null;
+          return fetchBytes(hrp.base + k, null, false).then(function (b) { store(k, b); })
+            .catch(function (e) { done[k] = true; if (window.console) console.warn('[cyberduke] HD file', k, e); });
+        });
+        return single;
+      });
+      return pending[k];
     }
     var M = {
       dukeLazyNeed: function (fn) {

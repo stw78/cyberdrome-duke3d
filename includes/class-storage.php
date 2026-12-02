@@ -75,7 +75,7 @@ class CyberDuke_Storage {
 	}
 
 	public static function hrp_available() {
-		return file_exists( self::hrp_dir() . '/manifest.json' );
+		return file_exists( self::hrp_dir() . '/manifest.json' ) && file_exists( self::hrp_dir() . '/bundles/bundles.json' );
 	}
 
 	public static function clean_key( $key ) {
