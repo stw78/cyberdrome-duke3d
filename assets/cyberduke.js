@@ -230,7 +230,7 @@
       this.master.gain.value = this.muted ? 0 : 1;
       this.master.connect(this.ac.destination);
     }
-    if (this.engine !== 'eduke32') this.startMusic();
+    if (!/^eduke32/.test(this.engine)) this.startMusic();
 
     var files = (grp.files || []).slice();
     var progress = {};
@@ -247,14 +247,18 @@
     var savesP = (CFG.loggedIn && CFG.settings && CFG.settings.saves)
       ? api('saves?grp=' + encodeURIComponent(grp.key)).catch(function () { return { saves: [] }; })
       : Promise.resolve({ saves: [] });
-    var factory = this.engine === 'eduke32' ? 'CyberEDuke' : 'CyberDukeEngine';
+    var factory = this.eng.factory || 'CyberDukeEngine';
     var engineP = window[factory] ? Promise.resolve() : loadScript(this.eng.js);
+    var edk = /^eduke32/.test(this.engine);
+    // HD: the texture pack's definitions and 3D models are needed at start; textures come later, when used.
+    var hrpP = this.eng.hd && CFG.hrp ? this.loadHrp(progress, upd) : Promise.resolve(null);
 
-    Promise.all([engineP, savesP].concat(loads)).then(function (res) {
+    Promise.all([engineP, savesP, hrpP].concat(loads)).then(function (res) {
       var saves = (res[1] && res[1].saves) || [];
-      var gameFiles = res.slice(2);
+      self.hrp = res[2];
+      var gameFiles = res.slice(3);
       self.message.textContent = t('starting', 'Startar motorn…');
-      return self.engine === 'eduke32' ? self.bootEDuke(gameFiles, saves) : self.boot(gameFiles, saves);
+      return edk ? self.bootEDuke(gameFiles, saves) : self.boot(gameFiles, saves);
     }).catch(function (e) {
       if (window.console) console.error('[cyberduke]', e);
       self.running = false;
@@ -317,13 +321,69 @@
   // SDL2 inside the engine reads keyboard and mouse from the canvas and plays sound and
   // the AdLib (OPL3) music itself, so the page only supplies files and saves.
 
-  var EDUKE_CFG = '[Screen Setup]\nScreenBPP = 8\nScreenWidth = 640\nScreenHeight = 480\nScreenMode = 0\n';
+  // Screen settings the page always decides: HD needs 32-bit colour, Polymer is its own engine choice.
+  function screenCfg(text, bpp, polymer) {
+    text = String(text || '');
+    var want = { ScreenBPP: bpp, ScreenWidth: 640, ScreenHeight: 480, ScreenMode: 0, Polymer: polymer ? 1 : 0 };
+    if (!/\[Screen Setup\]/i.test(text)) text = '[Screen Setup]\n' + text;
+    Object.keys(want).forEach(function (k) {
+      var re = new RegExp('^' + k + '\\s*=.*$', 'mi');
+      if (k !== 'ScreenBPP' && k !== 'Polymer' && re.test(text)) return; // keep the player's own choice
+      if (re.test(text)) text = text.replace(re, k + ' = ' + want[k]);
+      else text = text.replace(/\[Screen Setup\]\s*\n/i, function (m) { return m + k + ' = ' + want[k] + '\n'; });
+    });
+    return text;
+  }
+
+  // Downloads the HD pack's list and the files the engine reads at start (definitions, models, palettes).
+  Player.prototype.loadHrp = function (progress, upd) {
+    var base = CFG.hrp.base;
+    return fetch(CFG.hrp.manifest, { credentials: 'omit' }).then(function (r) {
+      if (!r.ok) throw new Error('HD manifest HTTP ' + r.status);
+      return r.json();
+    }).then(function (man) {
+      // The high-colour palettes (highpal/) need 3D textures that WebGL's shader dialect here lacks: leave them out.
+      Object.keys(man).forEach(function (p) { if (/^highpal\//i.test(p)) delete man[p]; });
+      var eager = Object.keys(man).filter(function (p) { return /\.(def|md3)$/i.test(p); });
+      var slot = 'hrp';
+      progress[slot] = { got: 0, total: eager.reduce(function (a, p) { return a + man[p]; }, 0) };
+      var got = {}, i = 0, out = {};
+      // At most 8 downloads at a time.
+      function next() {
+        if (i >= eager.length) return Promise.resolve();
+        var p = eager[i++];
+        return fetchBytes(base + p, function (g) { got[p] = g; progress[slot].got = Object.keys(got).reduce(function (a, k) { return a + got[k]; }, 0); upd(); }, false)
+          .then(function (b) { out[p] = b; return next(); });
+      }
+      var workers = [];
+      for (var w = 0; w < 8; w++) workers.push(next());
+      return Promise.all(workers).then(function () { return { man: man, eager: out, base: base }; });
+    });
+  };
 
   Player.prototype.bootEDuke = function (gameFiles, saves) {
     var self = this, c = this.canvas;
     this.known = {};
-    this.saveRe = /^(save00\d\d\.esv|eduke32\.cfg|settings\.cfg)$/i;
+    var eng = this.eng, hrp = this.hrp;
+    var cfgName = eng.polymer ? 'eduke32-polymer.cfg' : eng.hd ? 'eduke32-hd.cfg' : 'eduke32.cfg';
+    this.saveRe = new RegExp('^(save00\\d\\d\\.esv|' + cfgName.replace(/\./g, '\\.') + '|' + (eng.hd ? cfgName.replace('.cfg', '_') : '') + 'settings\\.cfg)$', 'i');
+    // HD textures: every file in the pack exists as an empty placeholder; the engine asks for the
+    // real one (dukeLazyNeed / dukeLazyFetch) the first time it opens it.
+    var lazy = {}, done = {};
+    if (hrp) Object.keys(hrp.man).forEach(function (p) { lazy[p.toLowerCase()] = p; });
+    function lazyKey(fn) {
+      var k = String(fn).replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/duke\//, '');
+      return lazy[k.toLowerCase()];
+    }
     var M = {
+      dukeLazyNeed: function (fn) { var k = hrp && lazyKey(fn); return k && !done[k] ? 1 : 0; },
+      dukeLazyFetch: function (fn) {
+        var k = lazyKey(fn);
+        if (!k || done[k]) return Promise.resolve();
+        return fetchBytes(hrp.base + k, null, false).then(function (b) {
+          self.mod.FS.writeFile('/duke/' + k, b); done[k] = true;
+        }).catch(function (e) { done[k] = true; if (window.console) console.warn('[cyberduke] HD file', k, e); });
+      },
       canvas: c,
       locateFile: function (p) { return p.endsWith('.wasm') ? self.eng.wasm : p; },
       print: function (s) { if (CFG.debug && window.console) console.log('[duke]', s); self.lastLine = s; },
@@ -342,19 +402,31 @@
       onExit: function () { self.ended(); },
       onAbort: function (w) { self.running = false; self.fail(t('crashed', 'Spelmotorn stannade.') + ' ' + (w || '')); }
     };
-    return window.CyberEDuke(M).then(function (mod) {
+    return window[eng.factory || 'CyberEDuke'](M).then(function (mod) {
       self.mod = mod;
       var FS = mod.FS, have = {};
       FS.mkdir('/duke');
       gameFiles.forEach(function (f) { FS.writeFile('/duke/' + f.name, f.bytes); });
       saves.forEach(function (s) {
-        var name = String(s.name || '').replace(/[^a-z0-9_.]/gi, '');
+        var name = String(s.name || '').replace(/[^a-z0-9_.-]/gi, '');
         if (!self.saveRe.test(name)) return;
         try { FS.writeFile('/duke/' + name, b64ToBytes(s.data)); have[name.toLowerCase()] = true; } catch (e) { /* skip */ }
       });
-      if (!have['eduke32.cfg']) FS.writeFile('/duke/eduke32.cfg', EDUKE_CFG);
+      var oldCfg = '';
+      try { if (have[cfgName]) oldCfg = FS.readFile('/duke/' + cfgName, { encoding: 'utf8' }); } catch (e) { /* new */ }
+      FS.writeFile('/duke/' + cfgName, screenCfg(oldCfg, eng.hd ? 32 : 8, eng.polymer));
+      if (hrp) {
+        Object.keys(hrp.man).forEach(function (p) {
+          var parts = p.split('/'), d = '/duke';
+          for (var i = 0; i < parts.length - 1; i++) { d += '/' + parts[i]; try { FS.mkdir(d); } catch (e) { /* exists */ } }
+          if (hrp.eager[p]) { FS.writeFile('/duke/' + p, hrp.eager[p]); done[p] = true; }
+          else FS.writeFile('/duke/' + p, new Uint8Array(0));
+        });
+        hrp.eager = null;
+      }
       // Present one frame per browser frame (r_maxfps -2), every time, whatever the saved settings say.
-      FS.writeFile('/duke/autoexec.cfg', 'r_maxfps -2\nr_precache 0\n');
+      // HD: no texture cache file in browser memory, and load a level's textures while it loads.
+      FS.writeFile('/duke/autoexec.cfg', 'r_maxfps -2\n' + (eng.hd ? 'r_texcache 0\nr_precache 1\n' : 'r_precache 0\n'));
       FS.chdir('/duke');
       self.snapshot();
       self.bindEDukeInput();
@@ -362,7 +434,7 @@
         self.saveTimer = setInterval(function () { self.syncSaves(); }, 3000);
       }
       setTimeout(function () {
-        try { mod.callMain(['-usecwd', '-nosetup']); } catch (e) {
+        try { mod.callMain(['-usecwd', '-nosetup', '-cfg', cfgName]); } catch (e) {
           if (e && (e.name === 'ExitStatus' || e === 'unwind')) return;
           throw e;
         }
@@ -403,7 +475,7 @@
     try { this.canvas.focus({ preventScroll: true }); } catch (e) { this.canvas.focus(); }
     if (this.ac && this.ac.state === 'suspended') this.ac.resume();
     if (this.music && this.music.ctx && this.music.ctx.state === 'suspended') this.music.ctx.resume();
-    if (this.engine === 'eduke32') this.applyMute();
+    if (/^eduke32/.test(this.engine)) this.applyMute();
     if (lock && this.mod && document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
       try { var p = this.canvas.requestPointerLock(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ }
     }
@@ -544,7 +616,7 @@
     this.muted = !this.muted;
     if (this.master) this.master.gain.value = this.muted ? 0 : 1;
     if (this.musicGain) this.musicGain.gain.value = this.muted ? 0 : 1;
-    if (this.engine === 'eduke32') this.applyMute();
+    if (/^eduke32/.test(this.engine)) this.applyMute();
     this.soundBtn.textContent = this.muted ? t('soundOff', 'Ljud: av') : t('soundOn', 'Ljud: på');
   };
 

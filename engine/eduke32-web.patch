@@ -110,6 +110,201 @@ index c86990a..990fdd3 100644
  static_assert(sizeof(TlsPoolBucket) <= 64, "TlsPoolBucket sizeof must be less than CPU cache line");
  } // namespace internal
  
+diff --git a/source/build/src/baselayer.cpp b/source/build/src/baselayer.cpp
+index d1fa14e..3c0655e 100644
+--- a/source/build/src/baselayer.cpp
++++ b/source/build/src/baselayer.cpp
+@@ -571,6 +571,10 @@ void fill_glinfo(void)
+     glinfo.multitex         = !!Bstrstr(glinfo.extensions, "GL_ARB_multitexture");
+     glinfo.occlusionqueries = !!Bstrstr(glinfo.extensions, "GL_ARB_occlusion_query");
+     glinfo.rect             = !!Bstrstr(glinfo.extensions, "GL_NV_texture_rectangle") || !!Bstrstr(glinfo.extensions, "GL_EXT_texture_rectangle");
++#ifdef __EMSCRIPTEN__
++    // web: Polymer is adapted to WebGL (2D textures instead of rectangles, no occlusion queries, no shadows)
++    glinfo.depthtex = glinfo.shadow = glinfo.rect = glinfo.occlusionqueries = 1;
++#endif
+     glinfo.reset_notification = (!!Bstrstr(glinfo.extensions, "GL_ARB_robustness") && glGetGraphicsResetStatus)
+                              || (!!Bstrstr(glinfo.extensions, "GL_KHR_robustness") || glGetGraphicsResetStatusKHR);
+     glinfo.samplerobjects   = !!Bstrstr(glinfo.extensions, "GL_ARB_sampler_objects");
+diff --git a/source/build/src/polymer.cpp b/source/build/src/polymer.cpp
+index fe3b960..8e3984e 100644
+--- a/source/build/src/polymer.cpp
++++ b/source/build/src/polymer.cpp
+@@ -15,6 +15,28 @@
+ 
+ #include "libtess2.h"
+ 
++#ifdef __EMSCRIPTEN__
++// Cyberdrome web: WebGL has no rectangle textures, so Polymer uses plain 2D textures instead
++// (shaders normalize the coordinates) and skips occlusion queries.
++# undef GL_TEXTURE_RECTANGLE_ARB
++# define GL_TEXTURE_RECTANGLE_ARB GL_TEXTURE_2D
++# define WEB_RECT_EXT ""
++# define WEB_SAMPLER_RECT "sampler2D"
++# define WEB_LOOKUP(c) "texture2D(lookupMap, (" c " + 0.5) / vec2(256.0, 32.0))"
++# define WEB_MIRROR "texture2D(mirrorMap, mirrorCoords / mirrorSize)"
++# define WEB_MIRROR_DEF "uniform vec2 mirrorSize;\n"
++# define WEB_RT_TYPE GL_UNSIGNED_BYTE
++# define WEB_DEPTH_TYPE GL_UNSIGNED_INT
++#else
++# define WEB_RECT_EXT "#extension GL_ARB_texture_rectangle : enable\n"
++# define WEB_SAMPLER_RECT "sampler2DRect"
++# define WEB_LOOKUP(c) "texture2DRect(lookupMap, " c ")"
++# define WEB_MIRROR "texture2DRect(mirrorMap, mirrorCoords)"
++# define WEB_MIRROR_DEF ""
++# define WEB_RT_TYPE GL_SHORT
++# define WEB_DEPTH_TYPE GL_SHORT
++#endif
++
+ // CVARS
+ #ifdef __APPLE__
+ int32_t pr_ati_textureformat_one = 0;
+@@ -27,7 +49,11 @@ int32_t pr_buckets            = 0;
+ double  pr_customaspect       = 0.0f;
+ int32_t pr_fov                = 512;
+ int32_t pr_gpusmoothing       = 1;
++#ifdef __EMSCRIPTEN__
++int32_t pr_highpalookups      = 0; // web: no 3D textures in this GLSL dialect
++#else
+ int32_t pr_highpalookups      = 1;
++#endif
+ int32_t pr_hudangadd          = 0;
+ int32_t pr_hudfov             = 512;
+ float   pr_hudxadd            = 0.0f;
+@@ -47,7 +73,11 @@ float   pr_parallaxscale      = 0.1f;
+ int32_t pr_shadowcount        = 5;
+ int32_t pr_shadowdetail       = 4;
+ int32_t pr_shadowfiltering    = 1;
++#ifdef __EMSCRIPTEN__
++int32_t pr_shadows            = 0; // web: no shadow maps
++#else
+ int32_t pr_shadows            = 1;
++#endif
+ float   pr_specularfactor     = 1.0f;
+ int32_t pr_specularmapping    = 1;
+ float   pr_specularpower      = 15.0f;
+@@ -232,13 +262,13 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
+         //1 << PR_BIT_HEADER,
+         // vert_def
+         "#version 120\n"
+-        "#extension GL_ARB_texture_rectangle : enable\n"
++        WEB_RECT_EXT
+         "\n",
+         // vert_prog
+         "",
+         // frag_def
+         "#version 120\n"
+-        "#extension GL_ARB_texture_rectangle : enable\n"
++        WEB_RECT_EXT
+         "\n",
+         // frag_prog
+         "",
+@@ -330,7 +360,7 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
+         // frag_def
+         "uniform sampler2D artMap;\n"
+         "uniform sampler2D basePalMap;\n"
+-        "uniform sampler2DRect lookupMap;\n"
++        "uniform " WEB_SAMPLER_RECT " lookupMap;\n"
+         "uniform float shadeOffset;\n"
+         "uniform float visibility;\n"
+         "varying vec3 horizDistance;\n"
+@@ -339,9 +369,9 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
+ 
+         "  float shadeLookup = length(horizDistance) * (1.0 / 1.024) * visibility + shadeOffset;\n"
+         "  float colorIndex = texture2D(artMap, commonTexCoord.st).r * 256.0;\n"
+-        "  float colorIndexNear = texture2DRect(lookupMap, vec2(colorIndex, floor(shadeLookup))).r;\n"
+-        "  float colorIndexFar = texture2DRect(lookupMap, vec2(colorIndex, floor(shadeLookup + 1.0))).r;\n"
+-        "  float colorIndexFullbright = texture2DRect(lookupMap, vec2(colorIndex, 0.0)).r;\n"
++        "  float colorIndexNear = " WEB_LOOKUP("vec2(colorIndex, floor(shadeLookup))") ".r;\n"
++        "  float colorIndexFar = " WEB_LOOKUP("vec2(colorIndex, floor(shadeLookup + 1.0))") ".r;\n"
++        "  float colorIndexFullbright = " WEB_LOOKUP("vec2(colorIndex, 0.0)") ".r;\n"
+         "  vec3 texelNear = texture2D(basePalMap, vec2(colorIndexNear, 0.5)).rgb;\n"
+         "  vec3 texelFar = texture2D(basePalMap, vec2(colorIndexFar, 0.5)).rgb;\n"
+         "  diffuseTexel.rgb = texture2D(basePalMap, vec2(colorIndexFullbright, 0.5)).rgb;\n"
+@@ -475,14 +505,14 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
+         // vert_prog
+         "",
+         // frag_def
+-        "uniform sampler2DRect mirrorMap;\n"
++        "uniform " WEB_SAMPLER_RECT " mirrorMap;\n" WEB_MIRROR_DEF
+         "\n",
+         // frag_prog
+         "  vec2 mirrorCoords = gl_FragCoord.st;\n"
+         "#ifdef PR_USE_NORMAL_MAP\n"
+         "  mirrorCoords += 100.0 * (normalTexel.rg - 0.5);\n"
+         "#endif\n"
+-        "  vec4 mirrorTexel = texture2DRect(mirrorMap, mirrorCoords);\n"
++        "  vec4 mirrorTexel = " WEB_MIRROR ";\n"
+         "  result = vec4((result.rgb * -(specTexel.a - 1.0)) + (mirrorTexel.rgb * specTexel.rgb * specTexel.a), result.a);\n"
+         "\n",
+     },
+@@ -548,10 +578,18 @@ static const _prprogrambit   prprogrambits[PR_BIT_COUNT] = {
+         // vert_prog
+         "",
+         // frag_def
++#ifdef __EMSCRIPTEN__
++        // web: no shadow samplers in WebGL 1-style GLSL, so dynamic light shadows are off
++        "uniform sampler2D shadowMap;\n"
++        "\n",
++        // frag_prog
++        "  shadowResult = 1.0;\n"
++#else
+         "uniform sampler2DShadow shadowMap;\n"
+         "\n",
+         // frag_prog
+         "  shadowResult = shadow2DProj(shadowMap, gl_TexCoord[2]).a;\n"
++#endif
+         "\n",
+     },
+     {
+@@ -1930,7 +1968,11 @@ static void         polymer_displayrooms(const int16_t dacursectnum)
+ 
+                         // hack to avoid occlusion querying portals that are too close to the viewpoint
+                         // this is needed because of the near z-clipping plane;
++#ifdef __EMSCRIPTEN__
++                        if (1) // web: no occlusion queries, every portal counts as visible
++#else
+                         if (sqdist < 100)
++#endif
+                             queryid[sec->wallptr + i] = 0xFFFFFFFF;
+                         else {
+                             _prwall         *w;
+@@ -5452,6 +5494,9 @@ static int32_t      polymer_bindmaterial(const _prmaterial *material, const int1
+         buildgl_bindTexture(GL_TEXTURE_RECTANGLE_ARB, material->mirrormap);
+ 
+         glUniform1i(prprogram.uniform_mirrorMap, texunit);
++#ifdef __EMSCRIPTEN__
++        glUniform2f(glGetUniformLocation(prprogram.handle, "mirrorSize"), (float)prrts[0].xdim, (float)prrts[0].ydim);
++#endif
+ 
+         texunit++;
+     }
+@@ -6319,7 +6364,7 @@ static void         polymer_initrendertargets(int32_t count)
+             glGenTextures(1, &prrts[i].color);
+             buildgl_bindTexture(prrts[i].target, prrts[i].color);
+ 
+-            glTexImage2D(prrts[i].target, 0, GL_RGB, prrts[i].xdim, prrts[i].ydim, 0, GL_RGB, GL_SHORT, NULL);
++            glTexImage2D(prrts[i].target, 0, GL_RGB, prrts[i].xdim, prrts[i].ydim, 0, GL_RGB, WEB_RT_TYPE, NULL);
+             glTexParameteri(prrts[i].target, GL_TEXTURE_BASE_LEVEL, 0);
+             glTexParameteri(prrts[i].target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+             glTexParameteri(prrts[i].target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+@@ -6335,7 +6380,7 @@ static void         polymer_initrendertargets(int32_t count)
+                 glGenTextures(1, &prrts[i].color);
+                 buildgl_bindTexture(prrts[i].target, prrts[i].color);
+ 
+-                glTexImage2D(prrts[i].target, 0, GL_RGB, prrts[i].xdim, prrts[i].ydim, 0, GL_RGB, GL_SHORT, NULL);
++                glTexImage2D(prrts[i].target, 0, GL_RGB, prrts[i].xdim, prrts[i].ydim, 0, GL_RGB, WEB_RT_TYPE, NULL);
+                 glTexParameteri(prrts[i].target, GL_TEXTURE_BASE_LEVEL, 0);
+                 glTexParameteri(prrts[i].target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                 glTexParameteri(prrts[i].target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+@@ -6347,7 +6392,7 @@ static void         polymer_initrendertargets(int32_t count)
+         glGenTextures(1, &prrts[i].z);
+         buildgl_bindTexture(prrts[i].target, prrts[i].z);
+ 
+-        glTexImage2D(prrts[i].target, 0, GL_DEPTH_COMPONENT, prrts[i].xdim, prrts[i].ydim, 0, GL_DEPTH_COMPONENT, GL_SHORT, NULL);
++        glTexImage2D(prrts[i].target, 0, GL_DEPTH_COMPONENT, prrts[i].xdim, prrts[i].ydim, 0, GL_DEPTH_COMPONENT, WEB_DEPTH_TYPE, NULL);
+         glTexParameteri(prrts[i].target, GL_TEXTURE_BASE_LEVEL, 0);
+         glTexParameteri(prrts[i].target, GL_TEXTURE_MIN_FILTER, pr_shadowfiltering ? GL_LINEAR : GL_NEAREST);
+         glTexParameteri(prrts[i].target, GL_TEXTURE_MAG_FILTER, pr_shadowfiltering ? GL_LINEAR : GL_NEAREST);
 diff --git a/source/build/src/polymost.cpp b/source/build/src/polymost.cpp
 index 693ccc4..4f3e883 100644
 --- a/source/build/src/polymost.cpp
@@ -172,7 +367,7 @@ index b286698..b6b8e13 100644
     eyeCoordPosition.xyz /= eyeCoordPosition.w;
  
 diff --git a/source/build/src/sdlayer.cpp b/source/build/src/sdlayer.cpp
-index cd06163..758cfc8 100644
+index cd06163..58ba8dc 100644
 --- a/source/build/src/sdlayer.cpp
 +++ b/source/build/src/sdlayer.cpp
 @@ -323,11 +323,33 @@ void wm_setapptitle(const char *name)
@@ -197,7 +392,7 @@ index cd06163..758cfc8 100644
 +});
 +static double web_last_yield;
 +#ifdef USE_OPENGL
-+#include "/home/user/src/gl4es/include/gl4esinit.h"
++#include "gl4esinit.h" // from gl4es/include (HD build: COPTX="-I<gl4es>/include")
 +static void web_mainfbsize(int *w, int *h) { SDL_GL_GetDrawableSize(sdl_window, w, h); }
 +#endif
 +static void web_maybe_yield(void)
@@ -321,6 +516,37 @@ index e8328bd..a9f3cb8 100644
  # define CLOCK_TYPE CLOCK_MONOTONIC_RAW
  #else
  # define CLOCK_TYPE CLOCK_MONOTONIC
+diff --git a/source/build/src/vfs.cpp b/source/build/src/vfs.cpp
+index a6b3617..e5b0ed4 100644
+--- a/source/build/src/vfs.cpp
++++ b/source/build/src/vfs.cpp
+@@ -842,6 +842,14 @@ char const * kfileparent(int32_t const handle)
+     return groupname[groupnum];
+ }
+ 
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++// Cyberdrome web: big data packs (the HD textures) are listed as empty placeholder files and
++// downloaded the first time the engine opens one. Asyncify lets the open wait for the download.
++EM_JS(int, web_lazy_needed, (const char *fn), { return Module.dukeLazyNeed ? Module.dukeLazyNeed(UTF8ToString(fn)) : 0; });
++EM_ASYNC_JS(void, web_lazy_fetch, (const char *fn), { if (Module.dukeLazyFetch) await Module.dukeLazyFetch(UTF8ToString(fn)); });
++#endif
++
+ buildvfs_kfd kopen4load(const char *filename, char searchfirst)
+ {
+     int32_t newhandle = MAXOPENFILES-1;
+@@ -849,6 +857,11 @@ buildvfs_kfd kopen4load(const char *filename, char searchfirst)
+     if (filename==NULL)
+         return -1;
+ 
++#ifdef __EMSCRIPTEN__
++    if (web_lazy_needed(filename))
++        web_lazy_fetch(filename);
++#endif
++
+     while (filehan[newhandle] != -1)
+     {
+         newhandle--;
 diff --git a/source/duke3d/src/_functio.h b/source/duke3d/src/_functio.h
 index 17c9d73..a9604e9 100644
 --- a/source/duke3d/src/_functio.h
@@ -402,12 +628,15 @@ index b58af76..e5295d0 100644
          if (I_GeneralTrigger())
 diff --git a/webmake.sh b/webmake.sh
 new file mode 100755
-index 0000000..7073210
+index 0000000..42ba8fc
 --- /dev/null
 +++ b/webmake.sh
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,12 @@
 +#!/bin/bash
 +source /home/user/src/emsdk/emsdk_env.sh >/dev/null 2>&1
++# Classic build:  GL=0 POLY=0 COPTX="" GLX="" ./webmake.sh            (then: mv eduke32 eduke32.js)
++# HD build:       GL=1 POLY=1 COPTX="-I<gl4es>/include" GLX="-sMAX_WEBGL_VERSION=2 -sFULL_ES3 -sGL_ENABLE_GET_PROC_ADDRESS -sEXPORT_NAME=CyberEDukeHD <gl4es>/lib/libgl4es.a" ./webmake.sh
++#   gl4es: github.com/ptitSeb/gl4es built with emcmake cmake -DNOX11=ON -DNOEGL=ON -DSTATICLIB=ON. Run "make clean" when switching builds.
 +EMF="-sUSE_SDL=2"
 +LDX="-sASYNCIFY -sASYNCIFY_STACK_SIZE=1048576 -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=128MB -sSTACK_SIZE=1MB -sMODULARIZE -sEXPORT_NAME=CyberEDuke -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 -sENVIRONMENT=web -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,callMain,HEAPU8,ENV -lidbfs.js"
 +export EMCC_LOCAL_PORTS="sdl2=/home/user/src/sdl2-port"

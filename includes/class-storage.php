@@ -55,8 +55,27 @@ class CyberDuke_Storage {
 	/** Only the engine's own file names are accepted. */
 	public static function valid_save_name( $name ) {
 		$name = strtolower( (string) $name );
-		// Chocolate Duke3D: game0-9.sav + duke3d.cfg. EDuke32: save0000-0099.esv + eduke32.cfg + settings.cfg.
-		return preg_match( '/^(game[0-9]\.sav|duke3d\.cfg|save00[0-9]{2}\.esv|eduke32\.cfg|settings\.cfg)$/', $name ) ? $name : '';
+		// Chocolate Duke3D: game0-9.sav + duke3d.cfg. EDuke32: save0000-0099.esv + eduke32.cfg + settings.cfg,
+		// and the HD engines keep their own settings (eduke32-hd.cfg, eduke32-hd_settings.cfg, ...).
+		return preg_match( '/^(game[0-9]\.sav|duke3d\.cfg|save00[0-9]{2}\.esv|eduke32(-hd|-polymer)?\.cfg|(eduke32-hd_|eduke32-polymer_)?settings\.cfg)$/', $name ) ? $name : '';
+	}
+
+	// ---- HD texture pack (High Resolution Pack, trimmed to the shareware episode) ----
+	// Public files in uploads/cyberduke-hrp/, listed in manifest.json. The browser downloads
+	// each texture the first time the game needs it.
+
+	public static function hrp_dir() {
+		$up = wp_upload_dir( null, false );
+		return trailingslashit( $up['basedir'] ) . 'cyberduke-hrp';
+	}
+
+	public static function hrp_url() {
+		$up = wp_upload_dir( null, false );
+		return trailingslashit( $up['baseurl'] ) . 'cyberduke-hrp/';
+	}
+
+	public static function hrp_available() {
+		return file_exists( self::hrp_dir() . '/manifest.json' );
 	}
 
 	public static function clean_key( $key ) {

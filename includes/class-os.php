@@ -31,8 +31,8 @@ class CyberDuke_OS {
 
 		// Optional: one extra icon per engine, so players can pick on the desktop.
 		if ( CyberDuke_Settings::get( 'os_icons' ) ) {
-			$default = CyberDuke_Settings::get( 'engine' );
-			foreach ( CyberDuke_Settings::engines() as $key => $e ) {
+			$default = CyberDuke_Settings::engine();
+			foreach ( CyberDuke_Settings::usable_engines() as $key => $e ) {
 				if ( $key === $default ) {
 					continue;
 				}

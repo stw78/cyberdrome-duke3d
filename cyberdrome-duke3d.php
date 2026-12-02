@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Cyberdrome Duke Nukem 3D
  * Description:       Spela Duke Nukem 3D direkt på sajten med shortcoden [cyberduke]. Sharewareversionen ingår, inloggade användare kan ladda upp sin egen DUKE3D.GRP (fullversionen) som bara de själva kan spela, och sparade spel lagras på servern.
- * Version:           1.1.1
+ * Version:           1.2.0
  * Requires at least: 6.4
  * Requires PHP:      7.4
  * Author:            Cyberdrome
@@ -23,7 +23,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'CYBERDUKE_VERSION', '1.1.1' );
+define( 'CYBERDUKE_VERSION', '1.2.0' );
 define( 'CYBERDUKE_FILE', __FILE__ );
 define( 'CYBERDUKE_DIR', plugin_dir_path( __FILE__ ) );
 define( 'CYBERDUKE_URL', plugin_dir_url( __FILE__ ) );

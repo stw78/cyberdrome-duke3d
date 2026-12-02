@@ -33,25 +33,57 @@ class CyberDuke_Settings {
 	 */
 	public static function engines() {
 		return array(
-			'eduke32'   => array(
-				'label' => 'EDuke32 (klassisk grafik)',
-				'short' => 'EDuke32',
-				'js'    => 'engine/eduke32.js',
-				'wasm'  => 'engine/eduke32.wasm',
+			'eduke32'         => array(
+				'label'   => 'EDuke32 (klassisk grafik)',
+				'short'   => 'EDuke32',
+				'js'      => 'engine/eduke32.js',
+				'wasm'    => 'engine/eduke32.wasm',
+				'factory' => 'CyberEDuke',
 			),
-			'chocolate' => array(
-				'label' => 'Chocolate Duke3D (som DOS-originalet)',
-				'short' => 'Original',
-				'js'    => 'engine/duke3d-engine.js',
-				'wasm'  => 'engine/duke3d-engine.wasm',
+			'eduke32-hd'      => array(
+				'label'   => 'EDuke32 HD (Polymost + High Resolution Pack)',
+				'short'   => 'HD',
+				'js'      => 'engine/eduke32-hd.js',
+				'wasm'    => 'engine/eduke32-hd.wasm',
+				'factory' => 'CyberEDukeHD',
+				'hd'      => true,
+			),
+			'eduke32-polymer' => array(
+				'label'   => 'EDuke32 HD med Polymer (dynamiskt ljus, kräver snabb grafik)',
+				'short'   => 'Polymer',
+				'js'      => 'engine/eduke32-hd.js',
+				'wasm'    => 'engine/eduke32-hd.wasm',
+				'factory' => 'CyberEDukeHD',
+				'hd'      => true,
+				'polymer' => true,
+			),
+			'chocolate'       => array(
+				'label'   => 'Chocolate Duke3D (som DOS-originalet)',
+				'short'   => 'Original',
+				'js'      => 'engine/duke3d-engine.js',
+				'wasm'    => 'engine/duke3d-engine.wasm',
+				'factory' => 'CyberDukeEngine',
 			),
 		);
 	}
 
-	/** A valid engine key; falls back to the admin's choice. */
+	/** Engines that can run right now: the HD ones need the HD texture pack on the server. */
+	public static function usable_engines() {
+		$hrp = CyberDuke_Storage::hrp_available();
+		return array_filter( self::engines(), function ( $e ) use ( $hrp ) {
+			return empty( $e['hd'] ) || $hrp;
+		} );
+	}
+
+	/** A valid, usable engine key; falls back to the admin's choice, then to classic EDuke32. */
 	public static function engine( $key = '' ) {
-		$key = sanitize_key( (string) $key );
-		return isset( self::engines()[ $key ] ) ? $key : self::get( 'engine' );
+		$usable = self::usable_engines();
+		$key    = sanitize_key( (string) $key );
+		if ( isset( $usable[ $key ] ) ) {
+			return $key;
+		}
+		$def = self::get( 'engine' );
+		return isset( $usable[ $def ] ) ? $def : 'eduke32';
 	}
 
 	public static function all() {

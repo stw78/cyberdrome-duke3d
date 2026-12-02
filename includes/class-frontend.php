@@ -49,15 +49,26 @@ class CyberDuke_Frontend {
 			$note = 'Har du fullversionen? <a href="' . esc_url( admin_url( 'profile.php#cyberduke' ) ) . '" target="_top">Ladda upp din DUKE3D.GRP i profilen.</a>';
 		}
 		$engines = array();
-		foreach ( CyberDuke_Settings::engines() as $key => $e ) {
+		foreach ( CyberDuke_Settings::usable_engines() as $key => $e ) {
 			$engines[ $key ] = array(
-				'js'   => CYBERDUKE_URL . $e['js'] . '?ver=' . CYBERDUKE_VERSION,
-				'wasm' => CYBERDUKE_URL . $e['wasm'] . '?ver=' . CYBERDUKE_VERSION,
+				'js'      => CYBERDUKE_URL . $e['js'] . '?ver=' . CYBERDUKE_VERSION,
+				'wasm'    => CYBERDUKE_URL . $e['wasm'] . '?ver=' . CYBERDUKE_VERSION,
+				'factory' => $e['factory'],
+				'hd'      => ! empty( $e['hd'] ),
+				'polymer' => ! empty( $e['polymer'] ),
+			);
+		}
+		$hrp = null;
+		if ( CyberDuke_Storage::hrp_available() ) {
+			$hrp = array(
+				'base'     => CyberDuke_Storage::hrp_url(),
+				'manifest' => CyberDuke_Storage::hrp_url() . 'manifest.json?ver=' . filemtime( CyberDuke_Storage::hrp_dir() . '/manifest.json' ),
 			);
 		}
 		return array(
 			'engines'     => $engines,
-			'engine'      => CyberDuke_Settings::get( 'engine' ),
+			'engine'      => CyberDuke_Settings::engine(),
+			'hrp'         => $hrp,
 			'restUrl'     => esc_url_raw( rest_url( CyberDuke_REST::NS . '/' ) ),
 			'nonce'       => $user_id ? wp_create_nonce( 'wp_rest' ) : '',
 			'loggedIn'    => (bool) $user_id,

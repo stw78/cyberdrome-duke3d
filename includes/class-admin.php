@@ -51,7 +51,15 @@ class CyberDuke_Admin {
 			<table class="widefat striped" style="max-width:760px">
 				<tbody>
 				<?php foreach ( CyberDuke_Settings::engines() as $ek => $e ) : ?>
-				<tr><td>Spelmotor: <?php echo esc_html( $e['label'] ); ?></td><td><?php echo file_exists( CYBERDUKE_DIR . $e['wasm'] ) ? '✅ Installerad' : '❌ Saknas: ' . esc_html( $e['wasm'] ); ?></td></tr>
+				<tr><td>Spelmotor: <?php echo esc_html( $e['label'] ); ?></td><td><?php
+					if ( ! file_exists( CYBERDUKE_DIR . $e['wasm'] ) ) {
+						echo '❌ Saknas: ' . esc_html( $e['wasm'] );
+					} elseif ( ! empty( $e['hd'] ) && ! CyberDuke_Storage::hrp_available() ) {
+						echo '⚠️ HD-texturpaketet saknas i uploads/cyberduke-hrp/';
+					} else {
+						echo '✅ Installerad';
+					}
+				?></td></tr>
 				<?php endforeach; ?>
 				<tr><td>Sharewareversionen (episod 1)</td><td><?php echo $sw ? '✅ Ingår' : '❌ Saknas: shareware/DUKE3D.GRP'; ?></td></tr>
 				<tr><td>Musik (General MIDI via Cyberdrome Doom)</td><td><?php echo $music['available'] ? '✅ Används' : ( $s['music'] ? '⚠️ Cyberdrome Doom med ljudbank saknas, spelet går tyst utan musik' : 'Avstängd' ); ?></td></tr>
@@ -69,7 +77,7 @@ class CyberDuke_Admin {
 							<label><input type="radio" name="<?php echo esc_attr( CyberDuke_Settings::OPTION ); ?>[engine]" value="<?php echo esc_attr( $ek ); ?>" <?php checked( $s['engine'], $ek ); ?>> <?php echo esc_html( $e['label'] ); ?></label><br>
 						<?php endforeach; ?>
 						<p class="description">Motorn som shortcoden <code>[cyberduke]</code> och skrivbordsikonen använder. En sida kan välja själv med <code>[cyberduke engine="eduke32"]</code> eller <code>[cyberduke engine="chocolate"]</code>.
-						HD-grafik (Polymost med High Resolution Pack) kommer som ett tredje val när den fungerar i webbläsaren.</p>
+						HD-motorerna använder Duke Nukem 3D High Resolution Pack (bantat till sharewareepisoden, ca 220 MB). Texturerna laddas ner först när spelet behöver dem, så första starten av en bana tar längre tid. Polymer ger dynamiskt ljus men kräver ett snabbt grafikkort; skuggor är avstängda i webbläsaren.</p>
 						<?php self::check( 'os_icons', 'Visa varje motor som en egen ikon på skrivbordet i Cyberdrome OS', $s ); ?>
 					</td></tr>
 					<tr><th>Spelfiler</th><td>
@@ -93,7 +101,8 @@ class CyberDuke_Admin {
 			</form>
 
 			<h2>Licenser</h2>
-			<p>Spelmotorerna är <a href="https://voidpoint.io/terminx/eduke32" target="_blank" rel="noopener">EDuke32</a> och <a href="https://github.com/fabiensanglard/chocolate_duke3D" target="_blank" rel="noopener">Chocolate Duke3D</a> (båda GPL-2.0), byggda från 3D Realms källkodsrelease av Duke Nukem 3D och Ken Silvermans Build-motor. Ändringarna för webbläsaren finns i <code>engine/eduke32-web.patch</code> och <code>engine/chocolate-duke3d-web.patch</code>.
+			<p>Spelmotorerna är <a href="https://voidpoint.io/terminx/eduke32" target="_blank" rel="noopener">EDuke32</a> och <a href="https://github.com/fabiensanglard/chocolate_duke3D" target="_blank" rel="noopener">Chocolate Duke3D</a> (båda GPL-2.0), byggda från 3D Realms källkodsrelease av Duke Nukem 3D och Ken Silvermans Build-motor. Ändringarna för webbläsaren finns i <code>engine/eduke32-web.patch</code> och <code>engine/chocolate-duke3d-web.patch</code>. HD-motorn översätter OpenGL till WebGL med <a href="https://github.com/ptitSeb/gl4es" target="_blank" rel="noopener">gl4es</a> (MIT).
+			HD-texturerna kommer från <a href="https://hrp.duke4.net/" target="_blank" rel="noopener">Duke Nukem 3D High Resolution Pack</a>, fritt att sprida för icke-kommersiellt bruk enligt dess licens (hrp_art_license.txt i uploads/cyberduke-hrp/).
 			Duke Nukem 3D shareware © 3D Realms får spridas gratis enligt <code>shareware/LICENSE.TXT</code>. Fullversionen ingår inte: användarna laddar upp sin egen.</p>
 		</div>
 		<?php
