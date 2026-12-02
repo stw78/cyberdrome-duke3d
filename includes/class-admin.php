@@ -38,7 +38,6 @@ class CyberDuke_Admin {
 			return;
 		}
 		$s       = CyberDuke_Settings::all();
-		$engine  = file_exists( CYBERDUKE_DIR . 'engine/duke3d-engine.wasm' );
 		$sw      = file_exists( CYBERDUKE_DIR . 'shareware/DUKE3D.GRP' );
 		$music   = CyberDuke_Frontend::music_config();
 		$users   = count( get_users( array( 'meta_key' => CyberDuke_Grps::META_LIST, 'fields' => 'ID' ) ) ); // phpcs:ignore
@@ -51,7 +50,9 @@ class CyberDuke_Admin {
 			<h2>Status</h2>
 			<table class="widefat striped" style="max-width:760px">
 				<tbody>
-				<tr><td>Spelmotor (Chocolate Duke3D, WebAssembly)</td><td><?php echo $engine ? '✅ Installerad' : '❌ Saknas: engine/duke3d-engine.wasm'; ?></td></tr>
+				<?php foreach ( CyberDuke_Settings::engines() as $ek => $e ) : ?>
+				<tr><td>Spelmotor: <?php echo esc_html( $e['label'] ); ?></td><td><?php echo file_exists( CYBERDUKE_DIR . $e['wasm'] ) ? '✅ Installerad' : '❌ Saknas: ' . esc_html( $e['wasm'] ); ?></td></tr>
+				<?php endforeach; ?>
 				<tr><td>Sharewareversionen (episod 1)</td><td><?php echo $sw ? '✅ Ingår' : '❌ Saknas: shareware/DUKE3D.GRP'; ?></td></tr>
 				<tr><td>Musik (General MIDI via Cyberdrome Doom)</td><td><?php echo $music['available'] ? '✅ Används' : ( $s['music'] ? '⚠️ Cyberdrome Doom med ljudbank saknas, spelet går tyst utan musik' : 'Avstängd' ); ?></td></tr>
 				<tr><td>Cyberdrome OS</td><td><?php echo $os ? '✅ Spelet finns som app på skrivbordet' : 'Inte aktivt'; ?></td></tr>
@@ -63,6 +64,14 @@ class CyberDuke_Admin {
 				<?php settings_fields( 'cyberduke' ); ?>
 				<h2>Inställningar</h2>
 				<table class="form-table" role="presentation">
+					<tr><th>Spelmotor</th><td>
+						<?php foreach ( CyberDuke_Settings::engines() as $ek => $e ) : ?>
+							<label><input type="radio" name="<?php echo esc_attr( CyberDuke_Settings::OPTION ); ?>[engine]" value="<?php echo esc_attr( $ek ); ?>" <?php checked( $s['engine'], $ek ); ?>> <?php echo esc_html( $e['label'] ); ?></label><br>
+						<?php endforeach; ?>
+						<p class="description">Motorn som shortcoden <code>[cyberduke]</code> och skrivbordsikonen använder. En sida kan välja själv med <code>[cyberduke engine="eduke32"]</code> eller <code>[cyberduke engine="chocolate"]</code>.
+						HD-grafik (Polymost med High Resolution Pack) kommer som ett tredje val när den fungerar i webbläsaren.</p>
+						<?php self::check( 'os_icons', 'Visa varje motor som en egen ikon på skrivbordet i Cyberdrome OS', $s ); ?>
+					</td></tr>
 					<tr><th>Spelfiler</th><td>
 						<?php self::check( 'shareware_enabled', 'Erbjud sharewareversionen till alla besökare', $s ); ?>
 						<?php self::check( 'uploads_enabled', 'Inloggade får ladda upp sin egen DUKE3D.GRP (bara de själva kan spela den)', $s ); ?>
@@ -84,7 +93,7 @@ class CyberDuke_Admin {
 			</form>
 
 			<h2>Licenser</h2>
-			<p>Spelmotorn är <a href="https://github.com/fabiensanglard/chocolate_duke3D" target="_blank" rel="noopener">Chocolate Duke3D</a> (GPL-2.0), byggd från 3D Realms källkodsrelease av Duke Nukem 3D och Build-motorn. Ändringarna för webbläsaren finns i <code>engine/chocolate-duke3d-web.patch</code>.
+			<p>Spelmotorerna är <a href="https://voidpoint.io/terminx/eduke32" target="_blank" rel="noopener">EDuke32</a> och <a href="https://github.com/fabiensanglard/chocolate_duke3D" target="_blank" rel="noopener">Chocolate Duke3D</a> (båda GPL-2.0), byggda från 3D Realms källkodsrelease av Duke Nukem 3D och Ken Silvermans Build-motor. Ändringarna för webbläsaren finns i <code>engine/eduke32-web.patch</code> och <code>engine/chocolate-duke3d-web.patch</code>.
 			Duke Nukem 3D shareware © 3D Realms får spridas gratis enligt <code>shareware/LICENSE.TXT</code>. Fullversionen ingår inte: användarna laddar upp sin egen.</p>
 		</div>
 		<?php

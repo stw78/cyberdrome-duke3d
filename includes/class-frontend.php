@@ -6,7 +6,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Shortcode [cyberduke]: the game.
  *
- * Attributes: grp="shareware|u<id>" (start with this game), lock="1" (hide the game picker),
+ * Attributes: grp="shareware|u<id>" (start with this game), engine="eduke32|chocolate" (default: the admin's choice),
+ * lock="1" (hide the game picker),
  * title="…" (text on the start screen), width="960" (max width in pixels).
  */
 class CyberDuke_Frontend {
@@ -47,9 +48,16 @@ class CyberDuke_Frontend {
 		} elseif ( $s['uploads_enabled'] && ! CyberDuke_Grps::user_grps( $user_id ) ) {
 			$note = 'Har du fullversionen? <a href="' . esc_url( admin_url( 'profile.php#cyberduke' ) ) . '" target="_top">Ladda upp din DUKE3D.GRP i profilen.</a>';
 		}
+		$engines = array();
+		foreach ( CyberDuke_Settings::engines() as $key => $e ) {
+			$engines[ $key ] = array(
+				'js'   => CYBERDUKE_URL . $e['js'] . '?ver=' . CYBERDUKE_VERSION,
+				'wasm' => CYBERDUKE_URL . $e['wasm'] . '?ver=' . CYBERDUKE_VERSION,
+			);
+		}
 		return array(
-			'engineJs'    => CYBERDUKE_URL . 'engine/duke3d-engine.js?ver=' . CYBERDUKE_VERSION,
-			'engineWasm'  => CYBERDUKE_URL . 'engine/duke3d-engine.wasm?ver=' . CYBERDUKE_VERSION,
+			'engines'     => $engines,
+			'engine'      => CyberDuke_Settings::get( 'engine' ),
 			'restUrl'     => esc_url_raw( rest_url( CyberDuke_REST::NS . '/' ) ),
 			'nonce'       => $user_id ? wp_create_nonce( 'wp_rest' ) : '',
 			'loggedIn'    => (bool) $user_id,
@@ -68,8 +76,9 @@ class CyberDuke_Frontend {
 
 	public static function game( $atts ) {
 		$atts = shortcode_atts( array(
-			'grp'   => '',
-			'lock'  => '0',
+			'grp'    => '',
+			'engine' => '',
+			'lock'   => '0',
 			'title' => CyberDuke_Settings::get( 'player_title' ),
 			'width' => CyberDuke_Settings::get( 'player_max_width' ),
 		), $atts, 'cyberduke' );
@@ -82,7 +91,8 @@ class CyberDuke_Frontend {
 		}
 
 		$opts  = array(
-			'grp'   => sanitize_key( $atts['grp'] ),
+			'grp'    => sanitize_key( $atts['grp'] ),
+			'engine' => CyberDuke_Settings::engine( $atts['engine'] ),
 			'lock'  => in_array( strtolower( (string) $atts['lock'] ), array( '1', 'true', 'yes', 'ja' ), true ),
 			'title' => sanitize_text_field( $atts['title'] ),
 		);
@@ -95,7 +105,7 @@ class CyberDuke_Frontend {
 			. '</div>'
 			. '<details class="cyberduke-help"><summary>Kontroller</summary>'
 			. '<p>Klicka i bilden för att styra med musen (Esc släpper musen). W/A/S/D: gå och sidsteg, musen: sikta och titta upp/ner. '
-			. 'Vänster musknapp eller Ctrl: skjut. Höger musknapp eller Q: spark. E: öppna/använd. Mellanslag: hoppa, C: ducka. '
+			. 'Vänster musknapp: skjut. Höger musknapp eller Q: spark. E: öppna/använd. Mellanslag: hoppa, C: ducka. '
 			. 'Mushjul eller 1–0: byt vapen. Piltangenterna fungerar också. F2: spara, F3: ladda, Esc: meny. '
 			. 'Tangenterna kan ändras under Options i spelets meny.</p></details>'
 			. '</div>';

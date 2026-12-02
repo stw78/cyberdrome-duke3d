@@ -1,7 +1,8 @@
 /*!
  * Cyberdrome Duke Nukem 3D – browser front end.
- * Loads the Chocolate Duke3D engine (WebAssembly), feeds it keyboard, mouse and
- * sound, and keeps saved games and settings on the server for logged-in users.
+ * Loads EDuke32 or Chocolate Duke3D (WebAssembly), feeds Chocolate keyboard, mouse and
+ * sound (EDuke32 handles those itself through SDL2), and keeps saved games and settings
+ * on the server for logged-in users.
  */
 (function () {
   'use strict';
@@ -102,6 +103,9 @@
     this.mod = null;
     this.running = false;
     this.muted = !!(CFG.settings && CFG.settings.startMuted);
+    var engines = CFG.engines || {};
+    this.engine = engines[this.opts.engine] ? this.opts.engine : (engines[CFG.engine] ? CFG.engine : Object.keys(engines)[0]);
+    this.eng = engines[this.engine] || {};
     this.build();
   }
 
@@ -226,7 +230,7 @@
       this.master.gain.value = this.muted ? 0 : 1;
       this.master.connect(this.ac.destination);
     }
-    this.startMusic();
+    if (this.engine !== 'eduke32') this.startMusic();
 
     var files = (grp.files || []).slice();
     var progress = {};
@@ -243,13 +247,14 @@
     var savesP = (CFG.loggedIn && CFG.settings && CFG.settings.saves)
       ? api('saves?grp=' + encodeURIComponent(grp.key)).catch(function () { return { saves: [] }; })
       : Promise.resolve({ saves: [] });
-    var engineP = window.CyberDukeEngine ? Promise.resolve() : loadScript(CFG.engineJs);
+    var factory = this.engine === 'eduke32' ? 'CyberEDuke' : 'CyberDukeEngine';
+    var engineP = window[factory] ? Promise.resolve() : loadScript(this.eng.js);
 
     Promise.all([engineP, savesP].concat(loads)).then(function (res) {
       var saves = (res[1] && res[1].saves) || [];
       var gameFiles = res.slice(2);
       self.message.textContent = t('starting', 'Startar motorn…');
-      return self.boot(gameFiles, saves);
+      return self.engine === 'eduke32' ? self.bootEDuke(gameFiles, saves) : self.boot(gameFiles, saves);
     }).catch(function (e) {
       if (window.console) console.error('[cyberduke]', e);
       self.running = false;
@@ -262,7 +267,7 @@
     this.known = {};
     var M = {
       canvas: this.canvas,
-      locateFile: function (p) { return p.endsWith('.wasm') ? CFG.engineWasm : p; },
+      locateFile: function (p) { return p.endsWith('.wasm') ? self.eng.wasm : p; },
       print: function (s) { if (CFG.debug && window.console) console.log('[duke]', s); self.lastLine = s; },
       printErr: function (s) { if (CFG.debug && window.console) console.warn('[duke]', s); },
       noInitialRun: true,
@@ -308,12 +313,90 @@
     });
   };
 
+  // ---- EDuke32 ----------------------------------------------------------------
+  // SDL2 inside the engine reads keyboard and mouse from the canvas and plays sound and
+  // the AdLib (OPL3) music itself, so the page only supplies files and saves.
+
+  var EDUKE_CFG = '[Screen Setup]\nScreenBPP = 8\nScreenWidth = 640\nScreenHeight = 480\nScreenMode = 0\n';
+
+  Player.prototype.bootEDuke = function (gameFiles, saves) {
+    var self = this, c = this.canvas;
+    this.known = {};
+    this.saveRe = /^(save00\d\d\.esv|eduke32\.cfg|settings\.cfg)$/i;
+    var M = {
+      canvas: c,
+      locateFile: function (p) { return p.endsWith('.wasm') ? self.eng.wasm : p; },
+      print: function (s) { if (CFG.debug && window.console) console.log('[duke]', s); self.lastLine = s; },
+      printErr: function (s) { if (CFG.debug && window.console) console.warn('[duke]', s); },
+      preRun: [function (m) {
+        // Only take keys while the game canvas has focus, so the rest of the page still works.
+        m.ENV.SDL_EMSCRIPTEN_KEYBOARD_ELEMENT = '#' + c.id;
+      }],
+      dukeFrame: function () {
+        self.firstFrame = true; self.overlay.style.display = 'none'; self.setStatus(self.grpInfo.label); self.focus();
+        self.applyMute();
+      },
+      onExit: function () { self.ended(); },
+      onAbort: function (w) { self.running = false; self.fail(t('crashed', 'Spelmotorn stannade.') + ' ' + (w || '')); }
+    };
+    return window.CyberEDuke(M).then(function (mod) {
+      self.mod = mod;
+      var FS = mod.FS, have = {};
+      FS.mkdir('/duke');
+      gameFiles.forEach(function (f) { FS.writeFile('/duke/' + f.name, f.bytes); });
+      saves.forEach(function (s) {
+        var name = String(s.name || '').replace(/[^a-z0-9_.]/gi, '');
+        if (!self.saveRe.test(name)) return;
+        try { FS.writeFile('/duke/' + name, b64ToBytes(s.data)); have[name.toLowerCase()] = true; } catch (e) { /* skip */ }
+      });
+      if (!have['eduke32.cfg']) FS.writeFile('/duke/eduke32.cfg', EDUKE_CFG);
+      // Present one frame per browser frame (r_maxfps -2), every time, whatever the saved settings say.
+      FS.writeFile('/duke/autoexec.cfg', 'r_maxfps -2\nr_precache 0\n');
+      FS.chdir('/duke');
+      self.snapshot();
+      self.bindEDukeInput();
+      if (CFG.loggedIn && CFG.settings && CFG.settings.saves) {
+        self.saveTimer = setInterval(function () { self.syncSaves(); }, 3000);
+      }
+      setTimeout(function () {
+        try { mod.callMain(['-usecwd', '-nosetup']); } catch (e) {
+          if (e && (e.name === 'ExitStatus' || e === 'unwind')) return;
+          throw e;
+        }
+      }, 0);
+    });
+  };
+
+  Player.prototype.bindEDukeInput = function () {
+    var self = this, c = this.canvas;
+    c.addEventListener('mousedown', function () { self.focus(); });
+    // Keep the arrow keys and space from scrolling the page while playing.
+    c.addEventListener('keydown', function (e) {
+      if (/^(Arrow|Space|Tab|Page|Home|End|F\d)/.test(e.code)) e.preventDefault();
+    });
+    window.addEventListener('blur', function () {
+      if (document.pointerLockElement === c && document.exitPointerLock) document.exitPointerLock();
+    });
+  };
+
+  Player.prototype.sdlAudio = function () {
+    var m = this.mod, s = m && (m.SDL2 || (window.Module && window.Module.SDL2));
+    return s && s.audioContext;
+  };
+  Player.prototype.applyMute = function () {
+    var ac = this.sdlAudio();
+    if (!ac) return;
+    if (this.muted) { if (ac.state === 'running') ac.suspend(); }
+    else if (ac.state !== 'running') ac.resume();
+  };
+
   // ---- input ---------------------------------------------------------------
 
   Player.prototype.focus = function (lock) {
     try { this.canvas.focus({ preventScroll: true }); } catch (e) { this.canvas.focus(); }
     if (this.ac && this.ac.state === 'suspended') this.ac.resume();
     if (this.music && this.music.ctx && this.music.ctx.state === 'suspended') this.music.ctx.resume();
+    if (this.engine === 'eduke32') this.applyMute();
     if (lock && this.mod && document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
       try { var p = this.canvas.requestPointerLock(); if (p && p.catch) p.catch(function () {}); } catch (e) { /* ignore */ }
     }
@@ -454,6 +537,7 @@
     this.muted = !this.muted;
     if (this.master) this.master.gain.value = this.muted ? 0 : 1;
     if (this.musicGain) this.musicGain.gain.value = this.muted ? 0 : 1;
+    if (this.engine === 'eduke32') this.applyMute();
     this.soundBtn.textContent = this.muted ? t('soundOff', 'Ljud: av') : t('soundOn', 'Ljud: på');
   };
 
@@ -467,11 +551,12 @@
   // ---- saved games -------------------------------------------------------------
 
   var SAVE_RE = /^(game\d\.sav|duke3d\.cfg)$/i;
+  Player.prototype.saveRe = SAVE_RE;
   Player.prototype.snapshot = function () {
     var FS = this.mod.FS, self = this;
     try {
       FS.readdir('/duke').forEach(function (n) {
-        if (!SAVE_RE.test(n)) return;
+        if (!self.saveRe.test(n)) return;
         try { self.known[n] = FS.stat('/duke/' + n).mtime.getTime(); } catch (e) { /* skip */ }
       });
     } catch (e) { /* no dir */ }
@@ -481,7 +566,7 @@
     var FS = this.mod.FS, self = this, changed = [];
     try {
       FS.readdir('/duke').forEach(function (n) {
-        if (!SAVE_RE.test(n)) return;
+        if (!self.saveRe.test(n)) return;
         var st;
         try { st = FS.stat('/duke/' + n); } catch (e) { return; }
         var m = st.mtime.getTime();
@@ -499,9 +584,9 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ grp: self.grpInfo.key, name: n, data: bytesToB64(bytes) })
         }).then(function () {
-          if (/\.sav$/i.test(n)) self.showToast(t('saved', 'Spelet sparades på servern.'));
+          if (/\.(sav|esv)$/i.test(n)) self.showToast(t('saved', 'Spelet sparades på servern.'));
         }).catch(function () {
-          if (/\.sav$/i.test(n)) self.showToast(t('saveFailed', 'Kunde inte spara på servern.'));
+          if (/\.(sav|esv)$/i.test(n)) self.showToast(t('saveFailed', 'Kunde inte spara på servern.'));
         });
       });
     });

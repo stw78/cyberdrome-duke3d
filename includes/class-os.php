@@ -28,6 +28,23 @@ class CyberDuke_OS {
 			'source'    => plugin_basename( CYBERDUKE_FILE ),
 		);
 		$apps['cyberdrome-duke3d'] = isset( $apps['cyberdrome-duke3d'] ) ? array_merge( $apps['cyberdrome-duke3d'], $app ) : $app;
+
+		// Optional: one extra icon per engine, so players can pick on the desktop.
+		if ( CyberDuke_Settings::get( 'os_icons' ) ) {
+			$default = CyberDuke_Settings::get( 'engine' );
+			foreach ( CyberDuke_Settings::engines() as $key => $e ) {
+				if ( $key === $default ) {
+					continue;
+				}
+				$id          = 'cyberdrome-duke3d-' . $key;
+				$apps[ $id ] = array_merge( $app, array(
+					'id'        => $id,
+					'title'     => 'Duke 3D (' . $e['short'] . ')',
+					'shortcode' => '[cyberduke engine="' . $key . '"]',
+					'desc'      => 'Duke Nukem 3D med motorn ' . $e['label'] . '.',
+				) );
+			}
+		}
 		return $apps;
 	}
 }

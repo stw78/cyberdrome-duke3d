@@ -79,7 +79,7 @@ class CyberDuke_REST {
 		if ( false === $bytes || strlen( $bytes ) < 16 || strlen( $bytes ) > 4 * 1048576 ) {
 			return new WP_Error( 'cyberduke_args', 'Ogiltigt sparat spel.', array( 'status' => 400 ) );
 		}
-		// A user keeps at most 11 files per game (10 slots + settings), so this cannot grow without limit.
+		// File names are limited to the engines' own slots (at most ~110 per game), so this cannot grow without limit.
 		file_put_contents( CyberDuke_Storage::save_dir( $user_id, $grp ) . '/' . $name, $bytes ); // phpcs:ignore
 		return array( 'ok' => true );
 	}

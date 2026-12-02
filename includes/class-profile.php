@@ -106,7 +106,7 @@ class CyberDuke_Profile {
 							<?php foreach ( $saves as $sv ) : ?>
 								<tr>
 									<td><?php echo esc_html( self::grp_label( $uid, $sv['grp'] ) ); ?></td>
-									<td><?php echo esc_html( 'duke3d.cfg' === $sv['name'] ? 'Inställningar' : 'Plats ' . ( (int) substr( $sv['name'], 4, 1 ) + 1 ) ); ?></td>
+									<td><?php echo esc_html( self::save_label( $sv['name'] ) ); ?></td>
 									<td><?php echo esc_html( wp_date( 'Y-m-d H:i', $sv['modified'] ) ); ?></td>
 									<td><label><input type="checkbox" name="cyberduke_delete_save[]" value="<?php echo esc_attr( $sv['grp'] . '/' . $sv['name'] ); ?>"> Ta bort</label></td>
 								</tr>
@@ -158,6 +158,17 @@ class CyberDuke_Profile {
 			return false;
 		}
 		return true;
+	}
+
+	/** Human label for a saved file: Chocolate game0-9.sav, EDuke32 save0000-0099.esv, or a settings file. */
+	public static function save_label( $name ) {
+		if ( preg_match( '/^game([0-9])\.sav$/', $name, $m ) ) {
+			return 'Plats ' . ( (int) $m[1] + 1 );
+		}
+		if ( preg_match( '/^save([0-9]{4})\.esv$/', $name, $m ) ) {
+			return 'Plats ' . ( (int) $m[1] + 1 ) . ' (EDuke32)';
+		}
+		return 'Inställningar (' . $name . ')';
 	}
 
 	public static function save( $user_id ) {

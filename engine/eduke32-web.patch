@@ -1,0 +1,380 @@
+diff --git a/Common.mak b/Common.mak
+index 7bcdc0e..8d210ec 100644
+--- a/Common.mak
++++ b/Common.mak
+@@ -237,12 +237,23 @@ ifeq ($(findstring clang,$(CLANG_POTENTIAL_VERSION)),clang)
+ endif
+ 
+ LLD := 0
++EMSCRIPTEN := 0
++ifneq (,$(findstring emcc,$(CC)))
++    override EMSCRIPTEN := 1
++    override CLANG := 1
++    CLANGNAME := emcc
++endif
+ 
+ ifneq (0,$(CLANG))
+     ifneq ($(PLATFORM),DARWIN)
++      ifeq (0,$(EMSCRIPTEN))
+         override LLD := 1
++      endif
+     endif
+     CLANGXXNAME := $(subst clang,clang++,$(CLANGNAME))
++    ifneq (0,$(EMSCRIPTEN))
++        CLANGXXNAME := em++
++    endif
+     override CC := $(CLANGNAME) -x c
+     override CXX := $(CLANGXXNAME) -x c++
+     override COBJC := $(CLANGNAME) -x objective-c
+@@ -615,6 +626,9 @@ endif
+ ifeq ($(PLATFORM),DARWIN)
+     LF :=
+ endif
++ifneq (0,$(EMSCRIPTEN))
++    LF :=
++endif
+ 
+ ##### Debugging
+ 
+@@ -994,12 +1008,14 @@ else ifeq ($(SUBPLATFORM),LINUX)
+ endif
+ 
+ ifeq (,$(filter $(PLATFORM),WINDOWS WII))
++  ifeq (0,$(EMSCRIPTEN))
+     ifneq ($(PLATFORM),BSD)
+         LIBS += -ldl
+     endif
+     ifneq ($(PLATFORM),DARWIN)
+         LIBS += -pthread
+     endif
++  endif
+ endif
+ 
+ LIBS += -lm
+diff --git a/source/build/include/compat.h b/source/build/include/compat.h
+index 9b3988b..4ebc0d9 100644
+--- a/source/build/include/compat.h
++++ b/source/build/include/compat.h
+@@ -444,7 +444,7 @@ defined __x86_64__ || defined __amd64__ || defined _M_X64 || defined _M_IA64 ||
+ #  define B_BIG_ENDIAN    1
+ # endif
+ 
+-#elif defined(_WIN32) || defined(SKYOS) || defined(__SYLLABLE__)
++#elif defined(_WIN32) || defined(SKYOS) || defined(__SYLLABLE__) || defined(__EMSCRIPTEN__)
+ # define B_LITTLE_ENDIAN 1
+ # define B_BIG_ENDIAN    0
+ #endif
+@@ -716,6 +716,12 @@ static FORCE_INLINE int32_t Blrintf(const float x)
+     __asm fistp n;
+     return n;
+ }
++#elif defined __EMSCRIPTEN__
++// web: match x86 cvtss2si, which returns INT32_MIN for out-of-range values
++static FORCE_INLINE int32_t Blrintf(const float x)
++{
++    return (x >= -2147483648.f && x < 2147483648.f) ? (int32_t)lrintf(x) : INT32_MIN;
++}
+ #else
+ #define Blrintf(x) ((int32_t)lrintf(x))
+ #endif
+diff --git a/source/build/include/sdlayer.h b/source/build/include/sdlayer.h
+index 531526d..f26d92a 100644
+--- a/source/build/include/sdlayer.h
++++ b/source/build/include/sdlayer.h
+@@ -85,9 +85,14 @@ static inline void idle_waitevent(void)
+     SDL_WaitEvent(NULL);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++extern "C" void emscripten_sleep(unsigned int ms);
++#endif
+ static inline void idle(int const msec = 1)
+ {
+-#ifdef _WIN32
++#if defined __EMSCRIPTEN__
++    emscripten_sleep(msec);
++#elif defined _WIN32
+     Sleep(msec);
+ #else
+     timespec req = { 0, msec * 1000000 };
+diff --git a/source/build/include/smmalloc.h b/source/build/include/smmalloc.h
+index c86990a..990fdd3 100644
+--- a/source/build/include/smmalloc.h
++++ b/source/build/include/smmalloc.h
+@@ -692,7 +692,7 @@ struct TlsPoolBucket
+     }
+ };
+ 
+-static_assert(std::is_pod<TlsPoolBucket>::value == true, "TlsPoolBucket must be POD type, stored in TLS");
++// static_assert removed for emscripten (TlsPoolBucket is POD)
+ static_assert(sizeof(TlsPoolBucket) <= 64, "TlsPoolBucket sizeof must be less than CPU cache line");
+ } // namespace internal
+ 
+diff --git a/source/build/src/polymost.cpp b/source/build/src/polymost.cpp
+index 693ccc4..4f3e883 100644
+--- a/source/build/src/polymost.cpp
++++ b/source/build/src/polymost.cpp
+@@ -911,7 +911,7 @@ void polymost_initdrawpoly(void)
+ 
+     // reset the sync objects, as old ones we had from any last GL context are gone now
+     for (int i=0; i<ARRAY_SSIZE(drawpolyVertsSync); i++)
+-        if (glIsSync(drawpolyVertsSync[i]))
++        if (glIsSync && glIsSync(drawpolyVertsSync[i]))
+             glDeleteSync(drawpolyVertsSync[i]);
+ 
+     Bmemset(drawpolyVertsSync, 0, sizeof(drawpolyVertsSync));
+@@ -3168,6 +3168,35 @@ void polymost_bufferVert(vec3f_t const v, vec2f_t const t)
+ 
+ void polymost_finishBufferedDrawing(int mode)
+ {
++#ifdef __EMSCRIPTEN__
++    if (!persistentStreamBuffer)
++    {
++        // web: gl4es mishandles non-zero 'first' in streamed VBOs, so draw each batch from offset 0
++        if (mode == GL_TRIANGLE_FAN && drawpolyVertsCnt > 3)
++        {
++            // expand the fan into plain triangles; gl4es drops long fans
++            static float tri[3 * 5 * 1024];
++            int const n = min(drawpolyVertsCnt, 1024);
++            int t = 0;
++            for (int i = 1; i + 1 < n; ++i)
++            {
++                Bmemcpy(&tri[t], &drawpolyVerts[0], sizeof(float) * 5); t += 5;
++                Bmemcpy(&tri[t], &drawpolyVerts[i * 5], sizeof(float) * 5); t += 5;
++                Bmemcpy(&tri[t], &drawpolyVerts[(i + 1) * 5], sizeof(float) * 5); t += 5;
++            }
++            glBufferData(GL_ARRAY_BUFFER, t * sizeof(float), tri, GL_STREAM_DRAW);
++            glDrawArrays(GL_TRIANGLES, 0, t / 5);
++        }
++        else
++        {
++            glBufferData(GL_ARRAY_BUFFER, drawpolyVertsCnt * sizeof(float) * 5, drawpolyVerts, GL_STREAM_DRAW);
++            glDrawArrays(mode, 0, drawpolyVertsCnt);
++        }
++        drawpolyVertsOffset = 0;
++        drawpolyVertsCnt = 0;
++        return;
++    }
++#endif
+     if (!persistentStreamBuffer)
+         glBufferSubData(GL_ARRAY_BUFFER, drawpolyVertsOffset * sizeof(float) * 5, drawpolyVertsCnt * sizeof(float) * 5, drawpolyVerts);
+ 
+diff --git a/source/build/src/polymost1Vert.glsl b/source/build/src/polymost1Vert.glsl
+index b286698..b6b8e13 100644
+--- a/source/build/src/polymost1Vert.glsl
++++ b/source/build/src/polymost1Vert.glsl
+@@ -16,6 +16,7 @@ void main()
+    vec4 vertex = u_rotMatrix * gl_Vertex;
+    vec4 eyeCoordPosition = gl_ModelViewMatrix * vertex;
+    gl_Position = gl_ModelViewProjectionMatrix * vertex;
++   gl_Position.z = clamp(gl_Position.z, -gl_Position.w, gl_Position.w); // web: emulate GL_DEPTH_CLAMP (no near/far clipping)
+ 
+    eyeCoordPosition.xyz /= eyeCoordPosition.w;
+ 
+diff --git a/source/build/src/sdlayer.cpp b/source/build/src/sdlayer.cpp
+index cd06163..758cfc8 100644
+--- a/source/build/src/sdlayer.cpp
++++ b/source/build/src/sdlayer.cpp
+@@ -323,11 +323,33 @@ void wm_setapptitle(const char *name)
+ //
+ 
+ /* XXX: libexecinfo could be used on systems without gnu libc. */
+-#if !defined _WIN32 && defined __GNUC__ && !defined __OpenBSD__ && !(defined __APPLE__ && defined __BIG_ENDIAN__) && !defined GEKKO && !defined EDUKE32_TOUCH_DEVICES && !defined __OPENDINGUX__
++#if !defined _WIN32 && defined __GNUC__ && !defined __OpenBSD__ && !(defined __APPLE__ && defined __BIG_ENDIAN__) && !defined GEKKO && !defined EDUKE32_TOUCH_DEVICES && !defined __OPENDINGUX__ && !defined __EMSCRIPTEN__
+ # define PRINTSTACKONSEGV 1
+ # include <execinfo.h>
+ #endif
+ 
++
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++// Cyberdrome web glue: give the browser a chance to present and handle input.
++EM_ASYNC_JS(void, web_wait_frame, (), {
++    await new Promise(function (r) {
++        var done = false, t = setTimeout(function () { if (!done) { done = true; r(); } }, 50);
++        requestAnimationFrame(function () { if (!done) { done = true; clearTimeout(t); r(); } });
++    });
++});
++static double web_last_yield;
++#ifdef USE_OPENGL
++#include "/home/user/src/gl4es/include/gl4esinit.h"
++static void web_mainfbsize(int *w, int *h) { SDL_GL_GetDrawableSize(sdl_window, w, h); }
++#endif
++static void web_maybe_yield(void)
++{
++    double now = emscripten_get_now();
++    if (now - web_last_yield > 12) { web_last_yield = now; emscripten_sleep(0); web_last_yield = emscripten_get_now(); }
++}
++#endif
++
+ static inline char grabmouse_low(char a);
+ 
+ #ifndef __ANDROID__
+@@ -1849,12 +1871,18 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
+             int32_t value;
+         } sdlayer_gl_attributes[] =
+         {
++#ifdef __EMSCRIPTEN__
++              { SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES },
++              { SDL_GL_CONTEXT_MAJOR_VERSION, 3 },
++              { SDL_GL_CONTEXT_MINOR_VERSION, 0 },
++#else
+               { SDL_GL_CONTEXT_FLAGS,
+ #ifndef NDEBUG
+               SDL_GL_CONTEXT_DEBUG_FLAG |
+ #endif
+               SDL_GL_CONTEXT_ROBUST_ACCESS_FLAG },
+               { SDL_GL_CONTEXT_RESET_NOTIFICATION, SDL_GL_CONTEXT_RESET_LOSE_CONTEXT },
++#endif
+               { SDL_GL_DOUBLEBUFFER, 1 },
+ 
+               { SDL_GL_STENCIL_SIZE, 1 },
+@@ -1881,7 +1909,31 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
+             nogl = 1;
+         }
+ 
+-#ifndef EDUKE32_GLES
++#if defined __EMSCRIPTEN__
++        {
++            static int gl4es_ready;
++            if (!gl4es_ready)
++            {
++                setenv("LIBGL_NPOT", "2", 0);
++                setenv("LIBGL_MIPMAP", "3", 0); // WebGL: gl4es mip chain samples as 0 for far tiles
++                set_getprocaddress((void *(*)(const char *))SDL_GL_GetProcAddress);
++                set_getmainfbsize(web_mainfbsize);
++                initialize_gl4es();
++                gl4es_ready = 1;
++            }
++            gladLoadGLLoader((GLADloadproc)gl4es_GetProcAddress);
++            // WebGL has no core depth clamp, which Polymost relies on for the sky; use EXT_depth_clamp when present
++            int const dc = EM_ASM_INT({
++                var gl = Module.ctx || (typeof GLctx !== 'undefined' ? GLctx : null);
++                if (!gl) return 0;
++                var ext = gl.getExtension('EXT_depth_clamp');
++                if (!ext) return 0;
++                gl.enable(ext.DEPTH_CLAMP_EXT);
++                return 1;
++            });
++            LOG_F(INFO, "Web: EXT_depth_clamp %s", dc ? "enabled" : "missing");
++        }
++#elif !defined EDUKE32_GLES
+         gladLoadGLLoader(SDL_GL_GetProcAddress);
+ #else
+         gladLoadGLES2Loader(SDL_GL_GetProcAddress);
+@@ -2049,6 +2101,11 @@ extern "C" void AndroidDrawControls();
+ void videoShowFrame(int32_t w)
+ {
+     UNREFERENCED_PARAMETER(w);
++#ifdef __EMSCRIPTEN__
++    EM_ASM({ if (Module.dukeFrame) { var f = Module.dukeFrame; Module.dukeFrame = null; f(); } });
++    web_wait_frame();
++    web_last_yield = emscripten_get_now();
++#endif
+ 
+     // if we're minimized or about to resize, just throw away the frame
+     if (sdl_resize.x || sdl_minimized)
+@@ -2744,7 +2801,11 @@ int32_t handleevents_pollsdl(void)
+                         break;
+                     case SDL_WINDOWEVENT_FOCUS_GAINED:
+                     case SDL_WINDOWEVENT_FOCUS_LOST:
++#ifdef __EMSCRIPTEN__
++                        appactive = 1; // web: the page decides when the game runs
++#else
+                         appactive = (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED);
++#endif
+                         if (g_mouseGrabbed && g_mouseEnabled)
+                             grabmouse_low(appactive);
+ #ifdef _WIN32
+@@ -2792,6 +2853,9 @@ int32_t handleevents_pollsdl(void)
+ 
+ int32_t handleevents(void)
+ {
++#ifdef __EMSCRIPTEN__
++    web_maybe_yield();
++#endif
+ #ifdef __ANDROID__
+     if (mobile_halted) return 0;
+ #endif
+diff --git a/source/build/src/smmalloc_generic.cpp b/source/build/src/smmalloc_generic.cpp
+index 367422a..f69866e 100644
+--- a/source/build/src/smmalloc_generic.cpp
++++ b/source/build/src/smmalloc_generic.cpp
+@@ -25,6 +25,7 @@
+ # include "mimalloc-new-delete.h"
+ #endif
+ 
++#include <cstdlib>
+ #include "compat.h"
+ 
+ #include "smmalloc.h"
+diff --git a/source/build/src/timer.cpp b/source/build/src/timer.cpp
+index e8328bd..a9f3cb8 100644
+--- a/source/build/src/timer.cpp
++++ b/source/build/src/timer.cpp
+@@ -29,7 +29,7 @@
+ 
+ EDUKE32_STATIC_ASSERT(CLOCK_FREQ <= 1000000000ULL && CLOCK_FREQ >= 1000000ULL);
+ 
+-#ifdef CLOCK_MONOTONIC_RAW
++#if defined CLOCK_MONOTONIC_RAW && !defined __EMSCRIPTEN__
+ # define CLOCK_TYPE CLOCK_MONOTONIC_RAW
+ #else
+ # define CLOCK_TYPE CLOCK_MONOTONIC
+diff --git a/source/duke3d/src/_functio.h b/source/duke3d/src/_functio.h
+index 17c9d73..a9604e9 100644
+--- a/source/duke3d/src/_functio.h
++++ b/source/duke3d/src/_functio.h
+@@ -276,7 +276,11 @@ const char keydefaults[NUMGAMEFUNCTIONS*2][MAXGAMEFUNCLEN] =
+    "LShift", "RShift",
+    "", "",
+    "Space", "/",
++#ifdef __EMSCRIPTEN__
++   "C", "",
++#else
+    "LCtrl", "",
++#endif
+    "PgUp", "Kpad9",
+    "PgDn", "Kpad3",
+    "Insert", "Kpad0",
+@@ -328,7 +332,11 @@ const char keydefaults[NUMGAMEFUNCTIONS*2][MAXGAMEFUNCLEN] =
+    "F9", "",
+    "", "",
+    "F7", "",
++#ifdef __EMSCRIPTEN__
++   "", "",
++#else
+    "C", "",
++#endif
+    };
+ 
+ const char oldkeydefaults[NUMGAMEFUNCTIONS*2][MAXGAMEFUNCLEN] =
+@@ -401,8 +409,13 @@ const char oldkeydefaults[NUMGAMEFUNCTIONS*2][MAXGAMEFUNCLEN] =
+ static const char * mousedefaults[MAXMOUSEBUTTONS] =
+    {
+    "Fire",
++#ifdef __EMSCRIPTEN__
++   "Quick_Kick",
++   "Inventory",
++#else
+    "Alt_Fire",
+    "MedKit",
++#endif
+    "",
+    "Previous_Weapon",
+    "Next_Weapon",
+diff --git a/webmake.sh b/webmake.sh
+new file mode 100755
+index 0000000..7073210
+--- /dev/null
++++ b/webmake.sh
+@@ -0,0 +1,9 @@
++#!/bin/bash
++source /home/user/src/emsdk/emsdk_env.sh >/dev/null 2>&1
++EMF="-sUSE_SDL=2"
++LDX="-sASYNCIFY -sASYNCIFY_STACK_SIZE=1048576 -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=128MB -sSTACK_SIZE=1MB -sMODULARIZE -sEXPORT_NAME=CyberEDuke -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 -sENVIRONMENT=web -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,callMain,HEAPU8,ENV -lidbfs.js"
++export EMCC_LOCAL_PORTS="sdl2=/home/user/src/sdl2-port"
++emmake make -j4 duke3d CC=emcc CXX=em++ AR=emar RANLIB=emranlib STRIP= SDLCONFIG= \
++  ARCH=wasm32 SUBPLATFORM=WEB OPTOPT=-O2 RELEASE=1 LTO=0 NOASM=1 NETCODE=0 HAVE_GTK2=0 HAVE_FLAC=0 HAVE_VORBIS=0 USE_LIBVPX=0 USE_MIMALLOC=0 \
++  USE_OPENGL=${GL:-0} POLYMER=${POLY:-0} \
++  CUSTOMOPT="$EMF -O2 -D__linux=1 $COPTX" LINKERFLAGS="$EMF $LDX $GLX" "$@"

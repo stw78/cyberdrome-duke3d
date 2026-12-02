@@ -55,7 +55,8 @@ class CyberDuke_Storage {
 	/** Only the engine's own file names are accepted. */
 	public static function valid_save_name( $name ) {
 		$name = strtolower( (string) $name );
-		return preg_match( '/^(game[0-9]\.sav|duke3d\.cfg)$/', $name ) ? $name : '';
+		// Chocolate Duke3D: game0-9.sav + duke3d.cfg. EDuke32: save0000-0099.esv + eduke32.cfg + settings.cfg.
+		return preg_match( '/^(game[0-9]\.sav|duke3d\.cfg|save00[0-9]{2}\.esv|eduke32\.cfg|settings\.cfg)$/', $name ) ? $name : '';
 	}
 
 	public static function clean_key( $key ) {

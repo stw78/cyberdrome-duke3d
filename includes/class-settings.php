@@ -12,6 +12,8 @@ class CyberDuke_Settings {
 
 	public static function defaults() {
 		return array(
+			'engine'            => 'eduke32',
+			'os_icons'          => 0,
 			'shareware_enabled' => 1,
 			'uploads_enabled'   => 1,
 			'max_upload_mb'     => 64,
@@ -23,6 +25,33 @@ class CyberDuke_Settings {
 			'player_title'      => 'DUKE NUKEM 3D',
 			'player_max_width'  => 960,
 		);
+	}
+
+	/**
+	 * The game engines the plugin ships. Each one can be the default, or get its own desktop icon.
+	 * EDuke32 is a modern port of the original code; Chocolate Duke3D stays close to the 1996 DOS game.
+	 */
+	public static function engines() {
+		return array(
+			'eduke32'   => array(
+				'label' => 'EDuke32 (klassisk grafik)',
+				'short' => 'EDuke32',
+				'js'    => 'engine/eduke32.js',
+				'wasm'  => 'engine/eduke32.wasm',
+			),
+			'chocolate' => array(
+				'label' => 'Chocolate Duke3D (som DOS-originalet)',
+				'short' => 'Original',
+				'js'    => 'engine/duke3d-engine.js',
+				'wasm'  => 'engine/duke3d-engine.wasm',
+			),
+		);
+	}
+
+	/** A valid engine key; falls back to the admin's choice. */
+	public static function engine( $key = '' ) {
+		$key = sanitize_key( (string) $key );
+		return isset( self::engines()[ $key ] ) ? $key : self::get( 'engine' );
 	}
 
 	public static function all() {
@@ -38,7 +67,9 @@ class CyberDuke_Settings {
 	public static function sanitize( $in ) {
 		$d   = self::defaults();
 		$out = array();
-		foreach ( array( 'shareware_enabled', 'uploads_enabled', 'saves_enabled', 'music', 'start_muted' ) as $k ) {
+		$eng           = isset( $in['engine'] ) ? sanitize_key( (string) $in['engine'] ) : '';
+		$out['engine'] = isset( self::engines()[ $eng ] ) ? $eng : $d['engine'];
+		foreach ( array( 'os_icons', 'shareware_enabled', 'uploads_enabled', 'saves_enabled', 'music', 'start_muted' ) as $k ) {
 			$out[ $k ] = empty( $in[ $k ] ) ? 0 : 1;
 		}
 		$out['max_upload_mb']     = min( 256, max( 1, absint( isset( $in['max_upload_mb'] ) ? $in['max_upload_mb'] : $d['max_upload_mb'] ) ) );
