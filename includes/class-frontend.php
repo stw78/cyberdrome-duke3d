@@ -63,6 +63,7 @@ class CyberDuke_Frontend {
 			$hrp = array(
 				'base'     => CyberDuke_Storage::hrp_url(),
 				'manifest' => CyberDuke_Storage::hrp_url() . 'manifest.json?ver=' . filemtime( CyberDuke_Storage::hrp_dir() . '/manifest.json' ),
+				'prefetch' => CyberDuke_Storage::hrp_url() . 'prefetch.json?ver=' . ( file_exists( CyberDuke_Storage::hrp_dir() . '/prefetch.json' ) ? filemtime( CyberDuke_Storage::hrp_dir() . '/prefetch.json' ) : 0 ),
 			);
 		}
 		return array(

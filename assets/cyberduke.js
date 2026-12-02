@@ -338,10 +338,13 @@
   // Downloads the HD pack's list and the files the engine reads at start (definitions, models, palettes).
   Player.prototype.loadHrp = function (progress, upd) {
     var base = CFG.hrp.base;
-    return fetch(CFG.hrp.manifest, { credentials: 'omit' }).then(function (r) {
+    // prefetch.json (optional): for each shareware map, the HD files its loading screen reads, in order.
+    var preP = fetch(CFG.hrp.prefetch, { credentials: 'omit' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    return Promise.all([fetch(CFG.hrp.manifest, { credentials: 'omit' }).then(function (r) {
       if (!r.ok) throw new Error('HD manifest HTTP ' + r.status);
       return r.json();
-    }).then(function (man) {
+    }), preP]).then(function (both) {
+      var man = both[0], pre = both[1];
       // The high-colour palettes (highpal/) need 3D textures that WebGL's shader dialect here lacks: leave them out.
       Object.keys(man).forEach(function (p) { if (/^highpal\//i.test(p)) delete man[p]; });
       var eager = Object.keys(man).filter(function (p) { return /\.(def|md3)$/i.test(p); });
@@ -357,7 +360,7 @@
       }
       var workers = [];
       for (var w = 0; w < 8; w++) workers.push(next());
-      return Promise.all(workers).then(function () { return { man: man, eager: out, base: base }; });
+      return Promise.all(workers).then(function () { return { man: man, eager: out, base: base, pre: pre }; });
     });
   };
 
@@ -375,14 +378,36 @@
       var k = String(fn).replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/duke\//, '');
       return lazy[k.toLowerCase()];
     }
-    var M = {
-      dukeLazyNeed: function (fn) { var k = hrp && lazyKey(fn); return k && !done[k] ? 1 : 0; },
-      dukeLazyFetch: function (fn) {
-        var k = lazyKey(fn);
-        if (!k || done[k]) return Promise.resolve();
-        return fetchBytes(hrp.base + k, null, false).then(function (b) {
+    var pending = {};
+    function getHd(k) {
+      if (done[k]) return Promise.resolve();
+      if (!pending[k]) {
+        pending[k] = fetchBytes(hrp.base + k, null, false).then(function (b) {
           self.mod.FS.writeFile('/duke/' + k, b); done[k] = true;
         }).catch(function (e) { done[k] = true; if (window.console) console.warn('[cyberduke] HD file', k, e); });
+      }
+      return pending[k];
+    }
+    // When a map is opened, download the HD files its loading screen will ask for, 12 at a time,
+    // so the engine mostly finds them ready instead of waiting for each one in turn.
+    var started = {};
+    function prefetchMap(fn) {
+      var m = String(fn).replace(/^.*[\/\\]/, '').toLowerCase();
+      if (!hrp || !hrp.pre || !hrp.pre.maps[m] || started[m]) return;
+      started[m] = true;
+      var list = hrp.pre.maps[m].map(function (i) { return hrp.pre.paths[i]; }).filter(function (k) { return hrp.man[k] !== undefined; });
+      var i = 0;
+      function next() { if (i >= list.length || self.over) return null; return getHd(list[i++]).then(next); }
+      for (var w = 0; w < 12; w++) next();
+    }
+    var M = {
+      dukeLazyNeed: function (fn) {
+        if (hrp && /\.map$/i.test(fn)) prefetchMap(fn);
+        var k = hrp && lazyKey(fn); return k && !done[k] ? 1 : 0;
+      },
+      dukeLazyFetch: function (fn) {
+        var k = lazyKey(fn);
+        return k ? getHd(k) : Promise.resolve();
       },
       canvas: c,
       locateFile: function (p) { return p.endsWith('.wasm') ? self.eng.wasm : p; },
