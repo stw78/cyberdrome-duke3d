@@ -373,6 +373,11 @@
 
   Player.prototype.bootEDuke = function (gameFiles, saves) {
     var self = this, c = this.canvas;
+    // SDL looks the canvas up as "#canvas" for mouse events, so the game canvas must carry that id
+    // or the mouse never reaches the game.
+    var other = document.getElementById('canvas');
+    if (other && other !== c) other.id = 'canvas-page';
+    c.id = 'canvas';
     this.known = {};
     var eng = this.eng, hrp = this.hrp;
     var cfgName = eng.polymer ? 'eduke32-polymer.cfg' : eng.hd ? 'eduke32-hd.cfg' : 'eduke32.cfg';
@@ -473,7 +478,7 @@
       }
       // Present one frame per browser frame (r_maxfps -2), every time, whatever the saved settings say.
       // HD: no texture cache file in browser memory, and load a level's textures while it loads.
-      FS.writeFile('/duke/autoexec.cfg', 'r_maxfps -2\n' + (eng.hd ? 'r_texcache 0\nr_precache 1\n' : 'r_precache 0\n'));
+      FS.writeFile('/duke/autoexec.cfg', 'r_maxfps -2\n' + (eng.hd ? 'r_texcache 0\nr_precache 0\n' : 'r_precache 0\n'));
       FS.chdir('/duke');
       self.snapshot();
       self.bindEDukeInput();

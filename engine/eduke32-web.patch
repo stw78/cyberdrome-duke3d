@@ -367,7 +367,7 @@ index b286698..b6b8e13 100644
     eyeCoordPosition.xyz /= eyeCoordPosition.w;
  
 diff --git a/source/build/src/sdlayer.cpp b/source/build/src/sdlayer.cpp
-index cd06163..58ba8dc 100644
+index cd06163..8e31ea3 100644
 --- a/source/build/src/sdlayer.cpp
 +++ b/source/build/src/sdlayer.cpp
 @@ -323,11 +323,33 @@ void wm_setapptitle(const char *name)
@@ -405,7 +405,29 @@ index cd06163..58ba8dc 100644
  static inline char grabmouse_low(char a);
  
  #ifndef __ANDROID__
-@@ -1849,12 +1871,18 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
+@@ -1298,6 +1320,13 @@ void mouseGrabInput(bool grab)
+     if (grab != g_mouseGrabbed)
+         g_mousePos.x = g_mousePos.y = 0;
+ 
++#ifdef __EMSCRIPTEN__
++    // In the browser the pointer lock may be refused until the player clicks; keep the
++    // game's grab state anyway and retry the SDL grab from handleevents().
++    if (appactive && g_mouseEnabled && grab != g_mouseGrabbed)
++        grabmouse_low(grab);
++    g_mouseGrabbed = grab;
++#else
+     if (appactive && g_mouseEnabled)
+     {
+ #if !defined EDUKE32_TOUCH_DEVICES
+@@ -1307,6 +1336,7 @@ void mouseGrabInput(bool grab)
+     }
+     else
+         g_mouseGrabbed = grab;
++#endif
+ 
+ }
+ 
+@@ -1849,12 +1879,18 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
              int32_t value;
          } sdlayer_gl_attributes[] =
          {
@@ -424,7 +446,7 @@ index cd06163..58ba8dc 100644
                { SDL_GL_DOUBLEBUFFER, 1 },
  
                { SDL_GL_STENCIL_SIZE, 1 },
-@@ -1881,7 +1909,31 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
+@@ -1881,7 +1917,31 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
              nogl = 1;
          }
  
@@ -457,7 +479,7 @@ index cd06163..58ba8dc 100644
          gladLoadGLLoader(SDL_GL_GetProcAddress);
  #else
          gladLoadGLES2Loader(SDL_GL_GetProcAddress);
-@@ -2049,6 +2101,11 @@ extern "C" void AndroidDrawControls();
+@@ -2049,6 +2109,11 @@ extern "C" void AndroidDrawControls();
  void videoShowFrame(int32_t w)
  {
      UNREFERENCED_PARAMETER(w);
@@ -469,7 +491,7 @@ index cd06163..58ba8dc 100644
  
      // if we're minimized or about to resize, just throw away the frame
      if (sdl_resize.x || sdl_minimized)
-@@ -2744,7 +2801,11 @@ int32_t handleevents_pollsdl(void)
+@@ -2744,7 +2809,11 @@ int32_t handleevents_pollsdl(void)
                          break;
                      case SDL_WINDOWEVENT_FOCUS_GAINED:
                      case SDL_WINDOWEVENT_FOCUS_LOST:
@@ -481,10 +503,14 @@ index cd06163..58ba8dc 100644
                          if (g_mouseGrabbed && g_mouseEnabled)
                              grabmouse_low(appactive);
  #ifdef _WIN32
-@@ -2792,6 +2853,9 @@ int32_t handleevents_pollsdl(void)
+@@ -2792,6 +2861,13 @@ int32_t handleevents_pollsdl(void)
  
  int32_t handleevents(void)
  {
++#ifdef __EMSCRIPTEN__
++    if (g_mouseGrabbed && appactive && g_mouseEnabled && !SDL_GetRelativeMouseMode())
++        grabmouse_low(1);
++#endif
 +#ifdef __EMSCRIPTEN__
 +    web_maybe_yield();
 +#endif
