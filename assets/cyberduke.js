@@ -347,6 +347,10 @@
     return out;
   }
 
+  // Bundles keep their names between pack updates, so they carry the version of bundles.json
+  // to keep browsers from mixing old cached bundles with a new list.
+  function bundleVer() { var q = String(CFG.hrp.bundles).split('?')[1]; return q ? '?' + q : ''; }
+
   // Downloads the pack's list and the start bundles (definitions and 3D models), two at a time.
   Player.prototype.loadHrp = function (progress, upd) {
     var base = CFG.hrp.base;
@@ -360,7 +364,7 @@
       function next() {
         var b = list.shift();
         if (!b) return Promise.resolve();
-        return fetchBytes(base + 'bundles/' + b, function (g, tot) {
+        return fetchBytes(base + 'bundles/' + b + bundleVer(), function (g, tot) {
           got[b] = [g, tot || g];
           progress.hrp.got = 0; progress.hrp.total = 0;
           Object.keys(got).forEach(function (k) { progress.hrp.got += got[k][0]; progress.hrp.total += got[k][1]; });
@@ -395,7 +399,7 @@
     // One bundle at a time per caller; each file is usable as soon as its bundle has arrived.
     function getBundle(name) {
       if (!bundleP[name]) {
-        bundleP[name] = fetchBytes(hrp.base + 'bundles/' + name, null, false).then(function (bytes) {
+        bundleP[name] = fetchBytes(hrp.base + 'bundles/' + name + bundleVer(), null, false).then(function (bytes) {
           unbundle(bytes).forEach(function (e) { store(e[0], e[1]); });
         }).catch(function (e) { if (window.console) console.warn('[cyberduke] HD bundle', name, e); });
       }
