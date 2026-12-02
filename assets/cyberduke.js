@@ -328,6 +328,9 @@
       locateFile: function (p) { return p.endsWith('.wasm') ? self.eng.wasm : p; },
       print: function (s) { if (CFG.debug && window.console) console.log('[duke]', s); self.lastLine = s; },
       printErr: function (s) { if (CFG.debug && window.console) console.warn('[duke]', s); },
+      // SDL2 plays sound through this AudioContext. It was made inside the start click, so the
+      // browser lets it run; a context SDL made later on its own would stay suspended.
+      SDL2: this.ac ? { audioContext: this.ac } : undefined,
       preRun: [function (m) {
         // Only take keys while the game canvas has focus, so the rest of the page still works.
         m.ENV.SDL_EMSCRIPTEN_KEYBOARD_ELEMENT = '#' + c.id;
@@ -369,6 +372,10 @@
 
   Player.prototype.bindEDukeInput = function () {
     var self = this, c = this.canvas;
+    // Any key or click may unlock sound that the browser held back.
+    var unlock = function () { self.applyMute(); };
+    window.addEventListener('keydown', unlock, true);
+    window.addEventListener('pointerdown', unlock, true);
     c.addEventListener('mousedown', function () { self.focus(); });
     // Keep the arrow keys and space from scrolling the page while playing.
     c.addEventListener('keydown', function (e) {

@@ -363,6 +363,43 @@ index 17c9d73..a9604e9 100644
     "",
     "Previous_Weapon",
     "Next_Weapon",
+diff --git a/source/duke3d/src/premap.cpp b/source/duke3d/src/premap.cpp
+index 0dad274..a090d0b 100644
+--- a/source/duke3d/src/premap.cpp
++++ b/source/duke3d/src/premap.cpp
+@@ -1423,8 +1423,15 @@ void G_NewGame(int volumeNum, int levelNum, int skillNum)
+     if (ud.skill_voice > 0 && ud.config.SoundToggle)
+     {
+         // this is not an error
++#ifdef __EMSCRIPTEN__
++        // web: a suspended AudioContext (no click yet, or sound muted) never plays the voice, so do not wait forever
++        uint32_t const web_deadline = timerGetTicks() + 4000;
++        while (ud.skill_voice > 0 && !FX_SoundActive(ud.skill_voice) && timerGetTicks() < web_deadline) gameHandleEvents();
++        while (ud.skill_voice > 0 && FX_SoundActive(ud.skill_voice) && timerGetTicks() < web_deadline) gameHandleEvents();
++#else
+         while (ud.skill_voice > 0 && !FX_SoundActive(ud.skill_voice)) gameHandleEvents();
+         while (ud.skill_voice > 0 && FX_SoundActive(ud.skill_voice)) gameHandleEvents();
++#endif
+     }
+ 
+     S_PauseSounds(false);
+diff --git a/source/duke3d/src/screens.cpp b/source/duke3d/src/screens.cpp
+index b58af76..e5295d0 100644
+--- a/source/duke3d/src/screens.cpp
++++ b/source/duke3d/src/screens.cpp
+@@ -65,7 +65,12 @@ static int32_t G_PlaySoundWhileNoInput(int32_t soundnum)
+ {
+     auto const voice = S_PlaySound(soundnum);
+     I_ClearAllInput();
++#ifdef __EMSCRIPTEN__
++    uint32_t const web_deadline = timerGetTicks() + 10000; // web: see premap.cpp
++    while (FX_SoundActive(voice) && timerGetTicks() < web_deadline)
++#else
+     while (FX_SoundActive(voice))
++#endif
+     {
+         gameHandleEvents();
+         if (I_GeneralTrigger())
 diff --git a/webmake.sh b/webmake.sh
 new file mode 100755
 index 0000000..7073210
