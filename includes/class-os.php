@@ -30,10 +30,11 @@ class CyberDuke_OS {
 		$apps['cyberdrome-duke3d'] = isset( $apps['cyberdrome-duke3d'] ) ? array_merge( $apps['cyberdrome-duke3d'], $app ) : $app;
 
 		// Optional: one extra icon per engine, so players can pick on the desktop.
-		if ( CyberDuke_Settings::get( 'os_icons' ) ) {
+		$wanted = CyberDuke_Settings::icon_engines();
+		if ( $wanted ) {
 			$default = CyberDuke_Settings::engine();
 			foreach ( CyberDuke_Settings::usable_engines() as $key => $e ) {
-				if ( $key === $default ) {
+				if ( $key === $default || ! in_array( $key, $wanted, true ) ) {
 					continue;
 				}
 				$id          = 'cyberdrome-duke3d-' . $key;

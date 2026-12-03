@@ -14,6 +14,7 @@ class CyberDuke_Settings {
 		return array(
 			'engine'            => 'eduke32',
 			'os_icons'          => 0,
+			'icon_engines'      => array(),
 			'shareware_enabled' => 1,
 			'uploads_enabled'   => 1,
 			'max_upload_mb'     => 64,
@@ -86,6 +87,22 @@ class CyberDuke_Settings {
 		return isset( $usable[ $def ] ) ? $def : 'eduke32';
 	}
 
+	/**
+	 * Engines that get their own desktop icon in Cyberdrome OS (besides the main icon, which runs
+	 * the default engine). Older versions had one switch for all engines: os_icons.
+	 */
+	public static function icon_engines() {
+		$saved = get_option( self::OPTION, array() );
+		if ( is_array( $saved ) && isset( $saved['icon_engines'] ) && is_array( $saved['icon_engines'] ) ) {
+			$list = $saved['icon_engines'];
+		} elseif ( is_array( $saved ) && ! empty( $saved['os_icons'] ) ) {
+			$list = array_keys( self::engines() );
+		} else {
+			$list = array();
+		}
+		return array_values( array_intersect( array_keys( self::engines() ), $list ) );
+	}
+
 	public static function all() {
 		$saved = get_option( self::OPTION, array() );
 		return array_merge( self::defaults(), is_array( $saved ) ? $saved : array() );
@@ -104,6 +121,9 @@ class CyberDuke_Settings {
 		foreach ( array( 'os_icons', 'shareware_enabled', 'uploads_enabled', 'saves_enabled', 'music', 'start_muted' ) as $k ) {
 			$out[ $k ] = empty( $in[ $k ] ) ? 0 : 1;
 		}
+		$icons               = isset( $in['icon_engines'] ) && is_array( $in['icon_engines'] ) ? array_map( 'sanitize_key', $in['icon_engines'] ) : array();
+		$out['icon_engines'] = array_values( array_intersect( array_keys( self::engines() ), $icons ) );
+		$out['os_icons']     = $out['icon_engines'] ? 1 : 0;
 		$out['max_upload_mb']     = min( 256, max( 1, absint( isset( $in['max_upload_mb'] ) ? $in['max_upload_mb'] : $d['max_upload_mb'] ) ) );
 		$out['max_grps_per_user'] = min( 20, max( 1, absint( isset( $in['max_grps_per_user'] ) ? $in['max_grps_per_user'] : $d['max_grps_per_user'] ) ) );
 		$out['mouse_speed']       = min( 400, max( 10, absint( isset( $in['mouse_speed'] ) ? $in['mouse_speed'] : $d['mouse_speed'] ) ) );
