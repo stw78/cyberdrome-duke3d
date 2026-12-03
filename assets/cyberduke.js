@@ -458,7 +458,15 @@
       onExit: function () { self.ended(); },
       onAbort: function (w) { self.running = false; self.fail(t('crashed', 'Spelmotorn stannade.') + ' ' + (w || '')); }
     };
-    return window[eng.factory || 'CyberEDuke'](M).then(function (mod) {
+    // Music: EDuke32's SoundFont player with the Roland GS-style bank that Cyberdrome Doom uses,
+    // instead of the built-in AdLib (OPL3) sound. Without the bank the game falls back to AdLib.
+    var mu = CFG.music || {};
+    var bankName = 'GeneralUser-GS.sf2';
+    var bankP = mu.available && mu.bankUrl
+      ? fetchBytes(mu.bankUrl, null, false).catch(function () { return null; })
+      : Promise.resolve(null);
+    return Promise.all([window[eng.factory || 'CyberEDuke'](M), bankP]).then(function (both) {
+      var mod = both[0], bank = both[1];
       self.mod = mod;
       var FS = mod.FS, have = {};
       FS.mkdir('/duke');
@@ -482,7 +490,9 @@
       }
       // Present one frame per browser frame (r_maxfps -2), every time, whatever the saved settings say.
       // HD: no texture cache file in browser memory, and load a level's textures while it loads.
-      FS.writeFile('/duke/autoexec.cfg', 'r_maxfps -2\n' + (eng.hd ? 'r_texcache 0\nr_precache 0\n' : 'r_precache 0\n'));
+      var music = '';
+      if (bank) { FS.writeFile('/duke/' + bankName, bank); music = 'mus_sf2_bank "' + bankName + '"\nmus_device 4\n'; }
+      FS.writeFile('/duke/autoexec.cfg', 'r_maxfps -2\n' + (eng.hd ? 'r_texcache 0\nr_precache 0\n' : 'r_precache 0\n') + music);
       FS.chdir('/duke');
       self.snapshot();
       self.bindEDukeInput();

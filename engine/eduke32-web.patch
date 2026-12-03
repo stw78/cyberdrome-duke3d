@@ -615,6 +615,23 @@ index 17c9d73..a9604e9 100644
     "",
     "Previous_Weapon",
     "Next_Weapon",
+diff --git a/source/duke3d/src/game.cpp b/source/duke3d/src/game.cpp
+index a3f46b5..a7ce02f 100644
+--- a/source/duke3d/src/game.cpp
++++ b/source/duke3d/src/game.cpp
+@@ -339,9 +339,11 @@ void G_GameExit(const char *msg)
+             videoSetGameMode(ud.setup.fullscreen, ud.setup.xdim, ud.setup.ydim, ud.setup.bpp, ud.detail);
+         }
+ 
+-        // shareware and TEN screens
++        // shareware and TEN screens (not in the browser: quitting goes straight back to the page)
++#ifndef __EMSCRIPTEN__
+         if (VM_OnEventWithReturn(EVENT_EXITPROGRAMSCREEN, g_player[myconnectindex].ps->i, myconnectindex, 0) == 0 && msg == nullptr)
+             G_DisplayExtraScreens();
++#endif
+     }
+ 
+     if (msg != nullptr)
 diff --git a/source/duke3d/src/premap.cpp b/source/duke3d/src/premap.cpp
 index 0dad274..a090d0b 100644
 --- a/source/duke3d/src/premap.cpp
